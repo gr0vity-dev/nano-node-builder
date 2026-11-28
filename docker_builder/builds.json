@@ -36964,6 +36964,22 @@
     "run_id": "10147261258"
   },
   {
+    "hash": "9690e3a70c32363c04b8a120f5d1bff569b38c54",
+    "type": "pull_request",
+    "title": "Report blocks refused for their work apart from overfill and hold unchecked_map's flag by value",
+    "author": "pwojcikdev",
+    "body": "`block_processor::add_many` reported blocks with too little work and blocks its queue had no room for as one `dropped` count. The bootstrap submission counted that number as `overfill` and guarded it with a `debug_assert`. Pull answers are not checked for work before they are submitted, so the count is not only about queue capacity. `add_many_result` now carries `overfill` and `insufficient_work`, and the bootstrap submission counts each under its own `bootstrap` stat. The topology strategy keeps logging the sum of the two.\n\n`unchecked_map` kept a reference to its `disable_delete` constructor argument. The node passes a member of its flags, but the tests passed a literal, and one test helper kept a member alive only to give the reference something to bind to. The flag never changes after construction, so the map now keeps a copy. The header named the parameter `do_delete`, the opposite of what it means, and now matches the definition.\n\nThe new test `bootstrap.pulled_block_insufficient_work` hands the client a pull answer whose second block carries no work and checks that it is counted under `insufficient_work`, not `overfill`, and that the client keeps pulling. The `block_processor` tests that read `dropped` now check the two counts.\n",
+    "draft": false,
+    "pull_request": 5315,
+    "label": "pwojcikdev:block-processor-refused-counts",
+    "created_at": "2026-11-27T16:24:53Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-11-28T19:08:26Z",
+    "run_id": null
+  },
+  {
     "hash": "969e4c9bba104df629f558425d891dc57cca74fd",
     "type": "pull_request",
     "pull_request": 4295,
