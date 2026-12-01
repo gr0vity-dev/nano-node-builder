@@ -7007,6 +7007,22 @@
     "landed_at": "2024-07-15T13:18:36Z"
   },
   {
+    "hash": "1cf03f9abd52acf1e47ace20096c66433c0daa96",
+    "type": "pull_request",
+    "title": "Preserve the last complete wallet backup when a refresh fails",
+    "author": "pwojcikdev",
+    "body": "- A backup is written to a staging directory next to the backup file and renamed over the previous file, so an interrupted or failed write leaves the previous complete backup in place.\n- The periodic backup logs a failure for one wallet and continues with the others.\n- Boost.Scope, used for the staging cleanup, is listed among the Boost libraries and linked into `node`. Until now it was only reachable through another library's dependencies.\n\nNew test: `wallet_store.replace_backup`.\n",
+    "draft": false,
+    "pull_request": 5311,
+    "label": "pwojcikdev:wallet-backup-replace",
+    "created_at": "2026-11-27T00:22:43Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-01T23:32:00Z",
+    "run_id": null
+  },
+  {
     "hash": "1cf1f7c5ecb5037c4f727d722f184ce41814dd13",
     "type": "pull_request",
     "title": "Add  cli support for `disable_max_peers...` node flags",
@@ -13460,6 +13476,22 @@
     "build_started_at": "2024-03-20T08:13:47Z",
     "run_id": "8355682154",
     "landed_at": "2024-03-19T11:18:49Z"
+  },
+  {
+    "hash": "37ad261b49933a74ceb6b3e1d383abefcb8b091c",
+    "type": "pull_request",
+    "title": "Report wallet send results with their block hash and error",
+    "author": "pwojcikdev",
+    "body": "A wallet send now completes with a `send_result` holding the block hash, the block when one was created, and an error code.\n\n- A send retried with the `id` of an earlier send returns that send's hash also after the block was pruned, and creates no new block.\n- Sends and representative changes fetch the source's signing key up front and report the wallet's error when it is unavailable, for example for a watch-only account. The `send` RPC returns that error.\n- `send_sync` returns a zero hash when the send fails. `send_sync`, `change_sync` and `receive_sync` no longer pass `true` as the work value, so they use the work cached for the account like the asynchronous calls.\n- Wallet requests still queued when the wallets stop, or whose wallet is deleted before they run, complete with an empty result instead of never calling back; sends report `operation_canceled`. A request queued after the stop completes right away.\n\nNew tests: `rpc.send_idempotent_pruned`, `wallet.watch_only_cannot_sign`, `wallet.synchronous_actions_use_cached_work`, `wallets.cancel_actions_on_stop`, `wallets.cancel_actions_for_deleted_wallet`. Extended: `rpc.send_fail`.\n",
+    "draft": false,
+    "pull_request": 5309,
+    "label": "pwojcikdev:wallet-send-results",
+    "created_at": "2026-11-27T00:22:37Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-01T23:32:00Z",
+    "run_id": null
   },
   {
     "hash": "37bf3cda614bd712ffc6b2fbae88a484d092d7fa",
@@ -20076,6 +20108,20 @@
     "build_started_at": "2024-11-29T15:39:54Z",
     "run_id": "12087525935",
     "landed_at": "2024-10-26T22:19:30Z"
+  },
+  {
+    "hash": "53024206c4936e2647cd8f84ceab6a572626db31",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Remove unused local vote history and vote spacing (#5316)\n\nNothing has written to `local_vote_history` since the vote generator\nstopped caching its votes, and `vote_spacing` lost its last user at the\nsame time. The node still constructed the history, erased from it on\nevery rollback and reported its size.\n\n`voting_constants` goes with them: the history was the only reader of\n`max_cache`, and `delay` had none. The four disabled node tests of the\nlocal vote cache are removed as well.",
+    "pull_request": "5316",
+    "created_at": "2026-12-01T17:07:07Z",
+    "landed_at": "2026-12-01T17:07:07Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-01T23:32:00Z",
+    "run_id": null
   },
   {
     "hash": "530d91e525ee61377529b622c393e6fc856b0696",
@@ -44017,6 +44063,20 @@
     "docker_tag": "gr0v1ty/nano-node:b45a80432c65a2594090704294b4280ec82485e3"
   },
   {
+    "hash": "b45e55fdadada1df0a50aa70cdb6327376236077",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Move CI runners out of ci/tests and fix failure handling (#5318)\n\n* Move CI runners and diagnostics out of ci/tests\n\n* Fix CI test runners and Docker publisher assertions\n\nValidate Docker suite names, delegate Qt display cleanup to xvfb-run, and locate system tests from the checkout. Preserve test exit codes when collecting diagnostics.\n\nMake the standalone publisher suite detect incorrect registry writes on macOS Bash.\n\n* Limit CI core dump cleanup to matching regular files\n\nUse the same file selection for setup and reporting. Record a removal failure and continue reporting the remaining dumps. Cover malformed names, directories, symlinks, and a failed removal in the standalone regression suite.\n\n* Analyze each CI core dump with its own executable",
+    "pull_request": "5318",
+    "created_at": "2026-12-01T16:55:19Z",
+    "landed_at": "2026-12-01T16:55:19Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-01T23:32:00Z",
+    "run_id": null
+  },
+  {
     "hash": "b461a2fcb4f67bd494095b84fb9745cb35710f5f",
     "type": "pull_request",
     "title": "Fix intermittent race condition in `fork_no_vote_quorum` test",
@@ -61501,6 +61561,22 @@
     "docker_tag": "gr0v1ty/nano-node:fd2499d021a5ae58500aa777ea2c6795cc66d563",
     "build_started_at": "2026-11-27T21:02:14Z",
     "run_id": "46071303147"
+  },
+  {
+    "hash": "fd2f7f5c052e843e53d285bf6640ad0850eea587",
+    "type": "pull_request",
+    "title": "Test negative derivation indexes in account_create and deterministic_key",
+    "author": "pwojcikdev",
+    "body": "`account_create` and `deterministic_key` reject negative derivation indexes since #5312, but no test exercised that sign check. `-1` is also rejected by the 32-bit range check, while `-18446744073709551615` reads as index 1 once the sign is ignored.\n\n- New `rpc.account_create_index` passes negative, wrapping and fractional indexes to `account_create` and expects an `invalid_index` error with no account added to the wallet.\n- `rpc.deterministic_key_index` also tries the wrapping value.\n",
+    "draft": false,
+    "pull_request": 5319,
+    "label": "pwojcikdev:wallet-index-tests",
+    "created_at": "2026-12-01T15:28:30Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-01T23:32:00Z",
+    "run_id": null
   },
   {
     "hash": "fd3815950d5ec5005530b388cde2cd26873b6c10",
