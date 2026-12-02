@@ -3651,6 +3651,22 @@
     "run_id": "7487190654"
   },
   {
+    "hash": "10027b1bae945d2641c68fe53767fa656017f0b8",
+    "type": "pull_request",
+    "title": "Observe online representatives in elections and count only principal ones",
+    "author": "pwojcikdev",
+    "body": "An election tallies every vote it holds, and the quorum delta derives from the weight of the representatives that are online. #5317 tied the time a representative stays online to the election lifetime. This change makes the two sets match from both sides: every representative with a vote in a ballot is online, and only a representative whose votes can reach an election is online.\n\n**Every tallied vote is within the online set**\n\n- An election marks the representative of each vote that reaches it as online, in `election::vote`, before it tallies. The node did this from the vote router's `vote_matched` event; the event stays, its subscription in `node.cpp` is removed.\n- An election that outlived its time to live expires before it tallies again. Expiry ran only from `election::tick`, so it depended on the election loop. Now `vote`, `publish` and the vote broadcast check it first, and `tick` cleans up an election that has already expired.\n- A debug assert in the quorum evaluation checks that every voter of the ballot is in the online set, using the new `online_reps::contains`.\n\n**Only principal representatives are online**\n\n- A vote that arrives after its election ended and a reply to a rep crawler query also mark their representative as online. Both now require the principal status carried by the vote context, the same one the vote router admits votes to elections by. Before, any representative above `representative_vote_weight_minimum` qualified.\n- `online_reps::observe` no longer checks the weight itself, since both of its callers decide before calling it.\n\nOn a running node, representatives at or below the principal weight stop counting towards the online weight, so `online_stake_total` and `representatives_online` no longer include them, and the trended weight follows as the stored samples age out. A mainnet node sampled for this change showed 7 of 64 online representatives below the principal weight, holding under 0.1% of the online weight. On the dev network every representative counts as principal, so nothing is excluded there.\n\nTests:\n\n- `election.overdue_expires_on_vote`: an overdue election expires on the vote instead of tallying it, while an election within its time to live confirms on the same vote.\n- `online_reps.vote_observed_per_election` (was `vote_observed_once`): each election that records a vote observes its representative.\n- `online_reps.late_vote_non_principal` and `online_reps.rep_crawler_non_principal`: a late vote and a crawler reply make a principal representative online and leave one holding exactly the principal minimum offline.\n- `vote_router.non_principal_vote_never_reaches_election` now sends the vote through the vote processor and also checks that the vote is not cached and its representative stays offline.\n- `vote_cache_processor.former_principal_vote_not_delivered`: a cached vote is not delivered to its election once its representative is no longer principal.\n\nNot in this change: the rep crawler, the vote rebroadcaster and the wallet still apply their own weight thresholds.\n",
+    "draft": false,
+    "pull_request": 5321,
+    "label": "pwojcikdev:online-set-principal-reps",
+    "created_at": "2026-12-02T19:34:57Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-02T19:38:28Z",
+    "run_id": null
+  },
+  {
     "hash": "1012e97f8931b9e5d08ca8915c438c7f7b168fb4",
     "type": "pull_request",
     "pull_request": 4461,
@@ -31692,6 +31708,22 @@
     "run_id": "8394248934"
   },
   {
+    "hash": "806709cba3780e6b3ccf2ac08edaa5be9fc275fd",
+    "type": "pull_request",
+    "title": "Hold background scans, pruning and the bootstrap server to a share of wall time",
+    "author": "pwojcikdev",
+    "body": "Background work was limited by items per second alone: the backlog scan by accounts, the bounded backlog's index refresh by blocks, the bootstrap server by requests, and pruning not at all within a pass. An item count says little about the load. An account with unconfirmed blocks is activated inline, which reads its chain from the ledger; a bootstrap request can ask for a page of old blocks that are rarely in memory; a pruning batch deletes blocks under the ledger writer. The same rate can mean almost no work, or a disk kept busy while block processing and cementing wait for it.\n\nThese components now also have a duty limit, the share of wall time their batches may take. A batch that takes long is followed by a rest in proportion to its length, so a cheap batch is not held back and an expensive one leaves the machine alone afterwards. At 10%, a batch of 500 ms is followed by 4.5 s of rest.\n\n## How it works\n\n`nano::duty_limiter` is a token bucket over time, where a token is a nanosecond of work. A batch's duration is charged once it ends, with the new `token_bucket::force_consume`, which may leave the balance negative. Since what a batch costs is only known after it ran, a batch may start on any positive balance, and the debt it leaves holds back the next one. The bucket holds one second's allowance, so idle time banks at most that much.\n\n`nano::background_pacer` puts a rate limit and a duty limit behind one interface. `enter` waits on the caller's lock and condition variable until both allow a batch, ending early once the caller's stop predicate holds, and returns a `nano::pacer_ticket`. The ticket names the limits that held the batch back, and its `leave` charges the batch its time and the items it processed; `enter` only checks that the asked-for items are available. A ticket dropped without leaving charges its batch in its destructor, so a batch is never free.\n\n- **Backlog scan:** each batch is timed including the observers that activate the accounts it found, which is where most of its ledger reads happen. It still counts a full batch against the rate limit however few accounts it found, so passes over a small ledger stay apart.\n- **Bounded backlog:** the thread that re-checks tracked blocks against the ledger is paced the same way. A stop request during its wait now ends the refresh instead of running one more batch.\n- **Pruning:** a pass is split into batches so the pruning thread can rest between them. `ledger_pruning` itself is not paced, so pruning from the command line runs at full speed as before.\n- **Bootstrap server:** each thread has its own pacer with both limits in full, so the rate and duty limits apply per thread and the server's totals grow with its thread count. A batch pays for the requests it served, so one that finds every channel full costs nothing.\n\n## Configuration\n\n| Key | Default | |\n|---|---|---|\n| `node.backlog_scan.duty_limit` | 10 | New |\n| `node.bounded_backlog.scan_duty_limit` | 10 | New |\n| `node.bounded_backlog.scan_rate_limit` | 100 | Renamed from `scan_rate`, raised from 64 |\n| `node.experimental.pruning_duty_limit` | 30 | New |\n| `node.bootstrap_server.duty_limit` | 50 | New, per thread |\n| `node.bootstrap_server.rate_limit` | 500 | Renamed from `limiter`, now per thread |\n\nDuty limits are in percent, and 0 disables one. The two renamed keys are no longer read under their old names: a config that still sets `scan_rate` or `limiter` loads, but runs at the default rate until the key is renamed there too.\n\n## Observability\n\n- Stats `rate_limited` and `duty_limited` count the batches each limit held back, under `backlog_scan` and `bounded_backlog`. Pruning counts `duty_limited`, and the bootstrap server counts `duty_limited` next to its existing `cooldown`, which still counts rate waits.\n- Sample `backlog_scan_batch_duration` records how long backlog scan batches take.\n- Every pacer shows in container info, with `rate` as the whole items available now and `duty` as the percent of its duty allowance left, 0 while it rests. The bootstrap server lists one pacer per thread under `pacers`.\n\n## Tests\n\n- New suites `duty_limiter` and `background_pacer`, deterministic with injected time, cover the rest that follows a slow batch, the steady share, overlapping batches, dropped and moved tickets, and waiting and stopping in `enter`.\n- `token_bucket.force_consume_*` covers the unconditional charge.\n- `backlog.duty_limit` and `bootstrap_server.serve_duty_limit` run a slow observer and check that the next batch waits for the debt it left. `backlog.rate_limit_full_batches` checks that a pass over a one-account ledger still counts as a full batch.\n- The config tests cover every new and renamed key.\n\n## Not covered\n\n- The defaults are not measured against a real ledger, in particular their effect on initial bootstrap and on a first pruning pass over a full ledger, which now rests about twice as long as it works.\n- No test pins the duty wiring of pruning or of the bounded backlog's refresh, since neither has a seam to make a batch slow.\n- The wallet's receivable scan and the topology repair sweep are further candidates for the pacer.\n",
+    "draft": false,
+    "pull_request": 5320,
+    "label": "pwojcikdev:background-work-pacing",
+    "created_at": "2026-12-02T15:50:26Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-02T19:38:28Z",
+    "run_id": null
+  },
+  {
     "hash": "806ceb9b82198dd2e7dec11ebddddb3e05f16db0",
     "type": "commit",
     "author": "pwojcikdev",
@@ -44129,6 +44161,20 @@
     "docker_tag": "gr0v1ty/nano-node:b44e5a43d0072d93578a71a4a1bc60fa50d01d3b",
     "build_started_at": "2024-03-11T19:50:09Z",
     "run_id": "8238857934"
+  },
+  {
+    "hash": "b4543f7eb8240e3567bf8b983049708c8ec18103",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Derive the online representative cutoff from the election lifetime (#5317)\n\n* Move election constants into their own network params group\n\nThe election pacing timings and the election loop interval were\nscalars in `network_constants`, the election lifetimes literals in\n`election::time_to_live ()`, the vote cooldowns literals in\n`calculate_vote_cooldown` and the quorum percentage a static member of\n`online_reps`. They are now fields of `election_constants`, exposed as\n`network_params.election`.\n\n`election_pacing` takes the group in place of its own parameter struct,\nwhich mirrored the timings field by field.\n\n* Derive the online representative cutoff from the election lifetime\n\nA tally weighs every vote an election holds, while the quorum delta\ncounts only the representatives that are online. The time a\nrepresentative stays online after its last vote was twice the weight\nsampling interval, which matched twice the election lifetime only\nbecause the two constants happened to be equal, and did not on the dev\nnetwork.\n\nThe cutoff is now a field of `election_constants` that defaults to\ntwice the longest election lifetime, and `online_reps` asserts that\nrelation when it is constructed.",
+    "pull_request": "5317",
+    "created_at": "2026-12-02T19:10:44Z",
+    "landed_at": "2026-12-02T19:10:44Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-02T19:38:28Z",
+    "run_id": null
   },
   {
     "hash": "b45a80432c65a2594090704294b4280ec82485e3",
