@@ -231,7 +231,14 @@ jobs:
             # Remove legacy metadata rejected by NanoLab on threaded commands.
             jq 'walk(if type == "object" and .type? == "threaded" then del(.description) else . end)' \
               "$CONFIG_PATH.download" > "$CONFIG_PATH" &&
-            nanolab run -t "$CONFIG_PATH" -i "$DOCKER_TAG"
+            # NanoLab's console sink logs its confirmation verdict at INFO level.
+            python -c '
+          import logging
+          from nanolab.main import main
+
+          logging.basicConfig(level=logging.INFO)
+          raise SystemExit(main())
+          ' run -t "$CONFIG_PATH" -i "$DOCKER_TAG"
           ) > "$HOME/status.log" 2>&1
           NANOLAB_EXIT=$?
           set -e
@@ -343,8 +350,11 @@ jobs:
           mkdir -p continuous_testing
           find test-results -type f -name "${HASH}_*.txt" -print0 | while IFS= read -r -d '' LOG_FILE; do
             TESTCASE_STATUS=$(jq -r '.status' "$(dirname "$LOG_FILE")/result.json")
+            REPORT_LOG="continuous_testing/$(basename "$LOG_FILE")"
             if [[ "$TESTCASE_STATUS" == "FAIL" ]]; then
-              cp "$LOG_FILE" "continuous_testing/$(basename "$LOG_FILE")"
+              cp "$LOG_FILE" "$REPORT_LOG"
+            elif [[ "$TESTCASE_STATUS" == "PASS" ]]; then
+              git rm --ignore-unmatch -- "$REPORT_LOG"
             fi
           done
 
