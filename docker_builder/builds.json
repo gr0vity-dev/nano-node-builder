@@ -16335,6 +16335,22 @@
     "docker_tag": "gr0v1ty/nano-node:431cf8339eb0f4c72091e392e96a04bf4dc0c4d0"
   },
   {
+    "hash": "431ebd9157994fec240924dd2e36237cf8fe8d8a",
+    "type": "pull_request",
+    "title": "Hold background scans, pruning and the bootstrap server to a share of wall time",
+    "author": "pwojcikdev",
+    "body": "Background work was limited by items per second alone: the backlog scan by accounts, the bounded backlog's index refresh by blocks, the bootstrap server by requests, and pruning not at all within a pass. An item count says little about the load. An account with unconfirmed blocks is activated inline, which reads its chain from the ledger; a bootstrap request can ask for a page of old blocks that are rarely in memory; a pruning batch deletes blocks under the ledger writer. The same rate can mean almost no work, or a disk kept busy while block processing and cementing wait for it.\n\nThese components now also have a duty limit, the share of wall time their batches may take. A batch that takes long is followed by a rest in proportion to its length, so a cheap batch is not held back and an expensive one leaves the machine alone afterwards. At 10%, a batch of 500 ms is followed by 4.5 s of rest.\n\n## How it works\n\n`nano::duty_limiter` is a token bucket over time, where a token is a nanosecond of work. A batch's duration is charged once it ends, with the new `token_bucket::force_consume`, which may leave the balance negative. Since what a batch costs is only known after it ran, a batch may start on any positive balance, and the debt it leaves holds back the next one. The bucket holds one second's allowance, so idle time banks at most that much.\n\n`nano::background_pacer` puts a rate limit and a duty limit behind one interface. `enter` waits on the caller's lock and condition variable until both allow a batch, ending early once the caller's stop predicate holds, and returns a `nano::pacer_ticket`. The ticket names the limits that held the batch back, and its `leave` charges the batch its time and the items it processed; `enter` only checks that the asked-for items are available. A ticket dropped without leaving charges its batch in its destructor, so a batch is never free.\n\n- **Backlog scan:** each batch is timed including the observers that activate the accounts it found, which is where most of its ledger reads happen. It still counts a full batch against the rate limit however few accounts it found, so passes over a small ledger stay apart.\n- **Bounded backlog:** the thread that re-checks tracked blocks against the ledger is paced the same way. A stop request during its wait now ends the refresh instead of running one more batch.\n- **Pruning:** a pass is split into batches so the pruning thread can rest between them. `ledger_pruning` itself is not paced, so pruning from the command line runs at full speed as before.\n- **Bootstrap server:** each thread has its own pacer, so the duty limit applies per thread and the server's total share grows with the thread count. The rate limit is shared out between the threads, rounded up. A batch pays for the requests it served, so one that finds every channel full costs nothing.\n\n## Configuration\n\n| Key | Default | |\n|---|---|---|\n| `node.backlog_scan.duty_limit` | 10 | New |\n| `node.bounded_backlog.scan_duty_limit` | 10 | New |\n| `node.bounded_backlog.scan_rate_limit` | 100 | Renamed from `scan_rate`, raised from 64 |\n| `node.experimental.pruning_duty_limit` | 30 | New |\n| `node.bootstrap_server.duty_limit` | 50 | New, per thread |\n| `node.bootstrap_server.rate_limit` | 500 | Renamed from `limiter`, now shared out between the threads |\n\nDuty limits are in percent, and 0 disables one. The two renamed keys are no longer read under their old names: a config that still sets `scan_rate` or `limiter` loads, but runs at the default rate until the key is renamed there too.\n\n## Observability\n\n- Stats `rate_limited` and `duty_limited` count the batches each limit held back, under `backlog_scan` and `bounded_backlog`. Pruning counts `duty_limited`, and the bootstrap server counts `duty_limited` next to its existing `cooldown`, which still counts rate waits.\n- Sample `backlog_scan_batch_duration` records how long backlog scan batches take.\n- Every pacer shows in container info, with `rate` as the whole items available now and `duty` as the percent of its duty allowance left, 0 while it rests. The bootstrap server lists one pacer per thread under `pacers`.\n\n## Tests\n\n- New suites `duty_limiter` and `background_pacer`, deterministic with injected time, cover the rest that follows a slow batch, the steady share, overlapping batches, dropped and moved tickets, and waiting and stopping in `enter`.\n- `token_bucket.force_consume_*` covers the unconditional charge.\n- `backlog.duty_limit` and `bootstrap_server.serve_duty_limit` run a slow observer and check that the next batch waits for the debt it left. `backlog.rate_limit_full_batches` checks that a pass over a one-account ledger still counts as a full batch.\n- The config tests cover every new and renamed key.\n\n## Not covered\n\n- The defaults are not measured against a real ledger, in particular their effect on initial bootstrap and on a first pruning pass over a full ledger, which now rests about twice as long as it works.\n- No test pins the duty wiring of pruning or of the bounded backlog's refresh, since neither has a seam to make a batch slow.\n- The wallet's receivable scan and the topology repair sweep are further candidates for the pacer.\n",
+    "draft": false,
+    "pull_request": 5320,
+    "label": "pwojcikdev:background-work-pacing",
+    "created_at": "2026-12-02T15:50:26Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-02T18:26:13Z",
+    "run_id": null
+  },
+  {
     "hash": "433e0c9d6d1b9dddc354a4d9904c14ca268c247e",
     "type": "commit",
     "author": "clemahieu",
@@ -22472,6 +22488,22 @@
     "docker_tag": "gr0v1ty/nano-node:5c4801c2b4e49c0c5946421ef68f51239f994f71",
     "build_started_at": "2026-10-17T11:45:56Z",
     "run_id": "39029932109"
+  },
+  {
+    "hash": "5c6c9a9fd9a5a8f8e09479396f9e33dd6bd9870f",
+    "type": "pull_request",
+    "title": "Preserve wallet signing keys across moves, imports and watch-only additions",
+    "author": "pwojcikdev",
+    "body": "Several wallet operations could drop or downgrade keys the wallet already held, or apply only part of a request.\n\n- `account_move` into the wallet that already holds the accounts keeps them instead of erasing the entries it just wrote.\n- Moving an account into a wallet that can already sign for it keeps the destination's entry with its seed index and cached work. A destination entry that only watches the account gets the moved signing key.\n- `wallet_add_watch` leaves accounts the wallet already owns untouched instead of replacing their keys with watch-only entries.\n- Importing a backup restores its watch-only accounts, keeps the keys the destination already holds together with their derivation type and cached work, and imports a key whose plaintext is zero.\n- Changing the seed or restoring it up to an index restores each seed index directly: watch-only entries of seed accounts get their signing key, imported copies stay imported, and allocation continues after the restored range.\n- `account_move` and `wallet_add_watch` validate the whole batch before changing anything, so one invalid entry leaves both wallets as they were. `wallet_add_watch` inserts the batch in one wallet transaction.\n- Seed accounts that are already open on the ledger get work precached for their current frontier rather than for an open block.\n\nNew tests: `wallet_store.import_json_watch_only`, `wallet.restore_watched_seed_accounts`, `wallet.move_accounts_batch`, `wallet.precache_opened_deterministic_accounts`, `wallet.move_preserves_destination_seed_account`, and the `cli_wallet_import.sh` systest. Extended: `rpc.account_move`, `rpc.account_move_locked`, `rpc.wallet_add_watch`, `wallet.deterministic_restore_next`.\n",
+    "draft": false,
+    "pull_request": 5308,
+    "label": "pwojcikdev:wallet-key-preservation",
+    "created_at": "2026-11-27T00:22:18Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-02T18:26:13Z",
+    "run_id": null
   },
   {
     "hash": "5c7b115c15cd8eaa6eff191921e520bceb3d573d",
@@ -35629,6 +35661,22 @@
     "docker_tag": "gr0v1ty/nano-node:919cec4ea248cddbc1fbb697a4580db0ab15c0a1",
     "build_started_at": "2024-05-04T09:21:56Z",
     "run_id": "8949517908"
+  },
+  {
+    "hash": "91b336d5b60480caa31bf152dccf9cc9948b2ba2",
+    "type": "pull_request",
+    "title": "Back off dependency walker retries, treat originator blocks as live and pick bootstrap work before reserving a peer",
+    "author": "pwojcikdev",
+    "body": "A set of fixes to the bootstrap client that came out of work on fetching missing blocks. Each is independent of the others.\n\n**Dependency walker retries.** When a peer answered that it does not know the block a blocked account waits for, the walker changed nothing and picked the same entry again on its next pass. A dependency that no peer knows was asked for as fast as answers came back until the entry expired, and used up the dependency rate limit that the entries behind it needed. On loopback a single such dependency drew about 2,760 requests in 5 seconds. The account sets now put a dependency on a cooldown each time it is asked for: `account_sets_index::dependency_requested` records the request, and `next_blocking` offers entries in the order they become due, so one that was never asked for comes before one that keeps failing. The cooldown starts at the new `node.bootstrap.account_sets.dependency_cooldown` (1 s) and doubles with every request until it is as long as `blocking_decay`.\n\n**Blocks received from their originator.** A block that a peer created and sent to this node directly arrives as `block_source::live_originator`, which the block processor treats like `live`. The account feedback in `bootstrap_context::inspect` only knew `live`, so the progress of such a block raised the priority of its account and prioritized the destination of a send, which cost pulls that returned nothing, and a missing predecessor did not mark the account as behind. The feedback decision moves out of `inspect` into `classify_feedback` in `account_feedback.{hpp,cpp}`, where both sources map to the same origin through `classify_origin`. The other block sources keep their behaviour.\n\n**Live sends unblock their destination.** An account blocked on a missing send was unblocked when that send made progress from any source but live traffic, or when its waiting receive was replayed from the unchecked cache. The cache is bounded, so once the receive had been dropped a send that arrived live left the account blocked until the entry decayed, and nothing put it back into the priority set. `inspect` now unblocks the account blocked on a send's hash whatever the send's source, and live traffic still raises no priority.\n\n**Work before peer.** The dependency, frontier and database strategies reserved a peer and spent a rate limit token before they knew what to request, and held the peer slot while they waited for work. On a synced node the dependency walker waited that way for as long as no account was blocked, and then sent its next request over the channel it had been handed at the start of the wait. All three now wait for their work first and for a peer second, as the priority strategy does.\n\n**Smaller changes.** The strategy to rate limiter mapping, duplicated in `wait_channel` and `wait_channels`, moves into `bootstrap_context::limiter`. The comment on `wait_channels` now matches what the function does on a round that excludes peers.\n\n**Tests.** `bootstrap_account_feedback` checks the feedback for every block result against every block source, and the mapping from source to origin. `account_sets` gains tests for the cooldown, its doubling and its limit, the order in which entries become due, accounts that share a dependency, and dependency accounts being synced into the priority set. In `bootstrap`, `live_send_unblocks_destination` keeps nothing in the unchecked cache and checks that a send arriving live, from its creator or relayed, unblocks the account waiting for it, `live_send_unblocks_only_its_dependents` checks that such a send neither unblocks an account waiting for another block nor prioritizes an untracked destination, `dependency_request_cooldown` has a peer answer that it does not know a dependency and checks that a single request goes out, and `dependency_walker_idle_without_peer` checks that an idle walker waits for no peer.\n",
+    "draft": false,
+    "pull_request": 5313,
+    "label": "pwojcikdev:bootstrap-strategy-fixes",
+    "created_at": "2026-11-27T15:52:01Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-02T18:26:13Z",
+    "run_id": null
   },
   {
     "hash": "91cb94d462a4cede0ddb3103d3ab8a02a648c468",
