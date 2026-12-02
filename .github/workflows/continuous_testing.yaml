@@ -175,7 +175,6 @@ jobs:
   testcases:
     needs: [prepare_testing, get_testcases]
     if: ${{ needs.prepare_testing.outputs.COMMIT_HASH != 'null' }}
-    # Keep the legacy test tooling on a stable runner image.
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -202,14 +201,12 @@ jobs:
           docker version
           docker info
 
-          # Install docker-compose v1.29 required for cpu limits to be applied in the testcases. docker-compose V2 ignores hardware limits
-          sudo curl -fSL --retry 3 "https://github.com/docker/compose/releases/download/1.29.0/docker-compose-$(uname -s)-$(uname -m)" -o /usr/local/bin/docker-compose
-          sudo chmod +x /usr/local/bin/docker-compose
-          docker-compose --version
+          docker compose version
+
           pip install extradict==0.6.0
           pip install git+https://github.com/gr0vity-dev/python-ed25519-blake2b@151ad17b2a50a3329652bd4920c0db25eaeefeb1
-          pip install git+https://github.com/gr0vity-dev/nanomock.git@42a67e4a41efaade44d85d8a6dcad40878d8d634
-          pip install git+https://github.com/gr0vity-dev/nanolab.git@b8d22c742480d2ccc60a2ae752328984c7ca3186
+          pip install git+https://github.com/gr0vity-dev/nanomock.git@57f5a77c673ea845defc8d10f937d80c533e5762
+          pip install git+https://github.com/gr0vity-dev/nanolab.git@0207270e5f33c73391ed6ef08d00de78756b8688
 
       - name: Run test case
         env:
@@ -222,7 +219,7 @@ jobs:
 
           set +e
           (
-            # Fetch locally: the pinned nanolab client neither retries nor authenticates.
+            # Fetch the testcase with authentication and retries before running NanoLab.
             CONFIG_PATH="$RUNNER_TEMP/${TESTCASE}.json"
             curl --fail --silent --show-error --location \
               --retry 5 --retry-delay 5 --retry-max-time 180 \
