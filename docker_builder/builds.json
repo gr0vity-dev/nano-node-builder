@@ -5580,6 +5580,20 @@
     "docker_tag": "gr0v1ty/nano-node:177558d42b08b7545df9b92fe047a59eb6f6eb87"
   },
   {
+    "hash": "178027d56ebd456c2b5c03498e4f8fffe630e043",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Report wallet send results with their block hash and error (#5309)\n\n* Keep wallet sends idempotent after block pruning\n\nReturn the recorded hash when a completed send has been pruned. Check concurrent RPC retries against the original hash, balance, head and block count.\n\n* Return wallet errors for signing attempts on watched accounts\n\nPropagate a missing signing key through wallet sends and change operations. Cover synchronous calls and verify the RPC rejects the payment without modifying the account.\n\n* Use cached work for synchronous wallet changes and receives\n\n* Complete queued wallet requests when the wallet stops or is deleted",
+    "pull_request": "5309",
+    "created_at": "2026-12-02T00:31:37Z",
+    "landed_at": "2026-12-02T00:31:37Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-02T00:56:33Z",
+    "run_id": null
+  },
+  {
     "hash": "1785fcf02896b37e40cc0ff476d14916251e841b",
     "type": "commit",
     "author": "pwojcikdev",
@@ -31997,6 +32011,22 @@
     "docker_tag": "gr0v1ty/nano-node:81f15551b78ffa67b9e39325fb82375467ae8a6c"
   },
   {
+    "hash": "8206ed10e4a2226688c6dd9ece685804d38b5661",
+    "type": "pull_request",
+    "title": "Preserve the last complete wallet backup when a refresh fails",
+    "author": "pwojcikdev",
+    "body": "- A backup is written to a staging directory next to the backup file and renamed over the previous file, so an interrupted or failed write leaves the previous complete backup in place.\n- The periodic backup logs a failure for one wallet and continues with the others.\n- Boost.Scope, used for the staging cleanup, is listed among the Boost libraries and linked into `node`. Until now it was only reachable through another library's dependencies.\n\nNew test: `wallet_store.replace_backup`.\n",
+    "draft": false,
+    "pull_request": 5311,
+    "label": "pwojcikdev:wallet-backup-replace",
+    "created_at": "2026-11-27T00:22:43Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-02T00:56:33Z",
+    "run_id": null
+  },
+  {
     "hash": "821506cadf53e2d79b2dc6406e8b6a6166279eb2",
     "type": "pull_request",
     "title": "Standardizing terminology to distinguish between confirmed vs cemented",
@@ -46689,6 +46719,22 @@
     "run_id": "44374203630"
   },
   {
+    "hash": "bfc7bfc4ecd97073ad1c06dc31c3c3df98952aa6",
+    "type": "pull_request",
+    "title": "Preserve wallet signing keys across moves, imports and watch-only additions",
+    "author": "pwojcikdev",
+    "body": "Several wallet operations could drop or downgrade keys the wallet already held, or apply only part of a request.\n\n- `account_move` into the wallet that already holds the accounts keeps them instead of erasing the entries it just wrote.\n- Moving an account into a wallet that can already sign for it keeps the destination's entry with its seed index and cached work. A destination entry that only watches the account gets the moved signing key.\n- `wallet_add_watch` leaves accounts the wallet already owns untouched instead of replacing their keys with watch-only entries.\n- Importing a backup restores its watch-only accounts, keeps the keys the destination already holds together with their derivation type and cached work, and imports a key whose plaintext is zero.\n- Changing the seed or restoring it up to an index restores each seed index directly: watch-only entries of seed accounts get their signing key, imported copies stay imported, and allocation continues after the restored range.\n- `account_move` and `wallet_add_watch` validate the whole batch before changing anything, so one invalid entry leaves both wallets as they were. `wallet_add_watch` inserts the batch in one wallet transaction.\n- Seed accounts that are already open on the ledger get work precached for their current frontier rather than for an open block.\n\nNew tests: `wallet_store.import_json_watch_only`, `wallet.restore_watched_seed_accounts`, `wallet.move_accounts_batch`, `wallet.precache_opened_deterministic_accounts`, `wallet.move_preserves_destination_seed_account`, and the `cli_wallet_import.sh` systest. Extended: `rpc.account_move`, `rpc.account_move_locked`, `rpc.wallet_add_watch`, `wallet.deterministic_restore_next`.\n",
+    "draft": false,
+    "pull_request": 5308,
+    "label": "pwojcikdev:wallet-key-preservation",
+    "created_at": "2026-11-27T00:22:18Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-02T00:56:33Z",
+    "run_id": null
+  },
+  {
     "hash": "bfe80ab1b8b77b7c8adaae33f2549c3e1bc6a4d2",
     "type": "pull_request",
     "title": "Traffic shaping",
@@ -57406,6 +57452,22 @@
     "landed_at": "2024-04-30T14:32:06Z"
   },
   {
+    "hash": "ec679378c9e879fd75fa68783cec3c81fc31f90c",
+    "type": "pull_request",
+    "title": "Refresh wallet representatives after wallet and account changes",
+    "author": "pwojcikdev",
+    "body": "- A representative held by several wallets is indexed in each of them and counted once. The signing key cache takes the key from any wallet that can use it, so a watch-only or locked copy in one wallet does not hide a usable key in another.\n- Destroying a wallet refreshes the representative indexes and the signing key cache once the removal is committed.\n- Moving, importing and removing accounts refresh the representative indexes as well as the signing key cache.\n\nNew tests: `wallets.representative_in_multiple_wallets`, `wallets.representative_after_account_changes`. Reworked: `rpc.wallet_destroy`.\n",
+    "draft": false,
+    "pull_request": 5310,
+    "label": "pwojcikdev:wallet-representative-refresh",
+    "created_at": "2026-11-27T00:22:40Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-02T00:56:33Z",
+    "run_id": null
+  },
+  {
     "hash": "ec6af1335f67d8ebb0fe37283b00b81f0d25d9d4",
     "type": "pull_request",
     "pull_request": 4140,
@@ -62233,6 +62295,20 @@
     "build_started_at": "2025-12-24T02:59:44Z",
     "run_id": "20481808215",
     "landed_at": "2025-12-05T17:59:31Z"
+  },
+  {
+    "hash": "ffcede1f6eb099903e04f3f3918264caa06546ec",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Test negative derivation indexes in account_create and deterministic_key (#5319)\n\nCover account_create with negative and fractional indexes, and add the\nnegative value that reads as index 1 without a sign check to the\ndeterministic_key index test.",
+    "pull_request": "5319",
+    "created_at": "2026-12-02T00:44:06Z",
+    "landed_at": "2026-12-02T00:44:06Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-02T00:56:33Z",
+    "run_id": null
   },
   {
     "hash": "ffd46598ad15a0968f3579455c40cb9170584068",
