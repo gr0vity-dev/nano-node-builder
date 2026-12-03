@@ -2292,6 +2292,22 @@
     "landed_at": "2023-02-20T15:34:36Z"
   },
   {
+    "hash": "0ab8fd0893768168572dec0be8196bd87f374d47",
+    "type": "pull_request",
+    "title": "Back off dependency walker retries, treat originator blocks as live and pick bootstrap work before reserving a peer",
+    "author": "pwojcikdev",
+    "body": "A set of fixes to the bootstrap client that came out of work on fetching missing blocks. Each is independent of the others.\n\n**Dependency walker retries.** When a peer answered that it does not know the block a blocked account waits for, the walker changed nothing and picked the same entry again on its next pass. A dependency that no peer knows was asked for as fast as answers came back until the entry expired, and used up the dependency rate limit that the entries behind it needed. On loopback a single such dependency drew about 2,760 requests in 5 seconds. The account sets now put a dependency on a cooldown each time it is asked for: `account_sets_index::dependency_requested` records the request, and `next_blocking` offers entries in the order they become due, so one that was never asked for comes before one that keeps failing. The cooldown starts at the new `node.bootstrap.account_sets.dependency_cooldown` (1 s) and doubles with every request until it is as long as `blocking_decay`.\n\n**Blocks received from their originator.** A block that a peer created and sent to this node directly arrives as `block_source::live_originator`, which the block processor treats like `live`. The account feedback in `bootstrap_context::inspect` only knew `live`, so the progress of such a block raised the priority of its account and prioritized the destination of a send, which cost pulls that returned nothing, and a missing predecessor did not mark the account as behind. The feedback decision moves out of `inspect` into `classify_feedback` in `account_feedback.{hpp,cpp}`, where both sources map to the same origin through `classify_origin`. The other block sources keep their behaviour.\n\n**Live blocks unblock the accounts they settle.** An account blocked on a missing send was unblocked when that send made progress from any source but live traffic, or when its waiting receive was replayed from the unchecked cache. The cache is bounded, so once the receive had been dropped a send that arrived live left the account blocked until the entry decayed, and nothing put it back into the priority set. Likewise, a block can only follow its account's head, so a block that lands on a blocked account means the block it waited for either landed too or became a fork, yet one that arrived live left the account blocked. `inspect` now unblocks both, whatever the block's source, and live traffic still raises no priority.\n\n**Work before peer.** The dependency, frontier and database strategies reserved a peer and spent a rate limit token before they knew what to request, and held the peer slot while they waited for work. On a synced node the dependency walker waited that way for as long as no account was blocked, and then sent its next request over the channel it had been handed at the start of the wait. All three now wait for their work first and for a peer second, as the priority strategy does.\n\n**Smaller changes.** The strategy to rate limiter mapping, duplicated in `wait_channel` and `wait_channels`, moves into `bootstrap_context::limiter`. The comment on `wait_channels` now matches what the function does on a round that excludes peers.\n\n**Tests.** `bootstrap_account_feedback` checks the feedback for every block result against every block source, and the mapping from source to origin. `account_sets` gains tests for the cooldown, its doubling and its limit, the order in which entries become due, accounts that share a dependency, and dependency accounts being synced into the priority set. In `bootstrap`, `live_send_unblocks_destination` keeps nothing in the unchecked cache and checks that a send arriving live, from its creator or relayed, unblocks the account waiting for it, `live_send_unblocks_only_its_dependents` checks that such a send neither unblocks an account waiting for another block nor prioritizes an untracked destination, `live_block_unblocks_its_account` blocks an account on an open block whose source exists nowhere and checks that a different open block of the account arriving live unblocks it, and `live_block_ignores_untracked_account` checks that a live block leaves an account bootstrap does not track out of the priority set. `dependency_request_cooldown` has a peer answer that it does not know a dependency and checks that a single request goes out, and `dependency_walker_idle_without_peer` checks that an idle walker waits for no peer.\n",
+    "draft": false,
+    "pull_request": 5313,
+    "label": "pwojcikdev:bootstrap-strategy-fixes",
+    "created_at": "2026-11-27T15:52:01Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-03T19:47:46Z",
+    "run_id": null
+  },
+  {
     "hash": "0ae674fc584aa889acd5c7b79ba6a5f0cffdf3c1",
     "type": "pull_request",
     "pull_request": 4158,
@@ -14652,6 +14668,22 @@
     "landed_at": "2024-10-27T16:34:57Z"
   },
   {
+    "hash": "3cc65f9e1ee4d342c93cb18107ccf79802f87e39",
+    "type": "pull_request",
+    "title": "Ignore frontier replies to a cursor the head has left",
+    "author": "pwojcikdev",
+    "body": "A frontier scan head collects `consideration_count` replies for its current cursor, then advances to the last account they report. `frontier_scan_index::process` found the head from the start of a reply and counted the reply toward whatever page the head was on when it arrived, without checking that the start was still the head's cursor.\n\n**Late replies.** A request picked before its head advanced and answered after it counted toward the next page, so that page advanced on fewer replies to its own cursor than configured. A page that took such a reply could in turn leave its own last reply to the page after it. Any wait between picking a cursor and sending the request widens the window; #5313 picks the frontier cursor before it waits for a peer.\n\n**Wrap-around.** A head that reaches the end of its range starts again from the start of it. A late reply to the last page then offered accounts from the far end of the range as candidates for the first page. Whenever the first page's own replies reported fewer accounts than the candidate cap, the head jumped to the far end and skipped the range on that sweep. A bootstrap reset, which returns every head to the start of its range, did the same with replies still in flight.\n\n**Change.** `process` now counts a reply only when its start is the head's current cursor. Any other reply changes nothing in the index and is counted as `stale` under `bootstrap_frontier_scan`. The frontier strategy still classifies the accounts in such a reply and prioritizes those that are behind, as before.\n\n**Tests.** In `bootstrap_frontier_scan`, `stale_reply_not_counted` delivers a late reply to the previous cursor and checks that the next page still waits for two replies to its own cursor and that the late reply is counted as stale. `stale_reply_after_wrap_around` delivers a late reply to the last page of a sweep after the head wrapped around and checks that the first page advances only as far as its own reply reports. `empty_responses` used to keep replying to its first cursor after the head had moved on; it now replies to the cursor the head is on.\n",
+    "draft": false,
+    "pull_request": 5325,
+    "label": "pwojcikdev:frontier-scan-stale-replies",
+    "created_at": "2026-12-03T18:08:54Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-03T19:47:46Z",
+    "run_id": null
+  },
+  {
     "hash": "3ce52fc49af80dbb73187fe903da1e7b3c0a719d",
     "type": "commit",
     "created_at": "2024-03-06T11:58:46Z",
@@ -17294,6 +17326,22 @@
     "landed_at": "2023-01-30T20:26:20Z"
   },
   {
+    "hash": "472c73e12b113028d6bd4b203f9e7d93e4738c5f",
+    "type": "pull_request",
+    "title": "Observe online representatives in elections and count only principal ones",
+    "author": "pwojcikdev",
+    "body": "An election tallies every vote it holds, and the quorum delta derives from the weight of the representatives that are online. #5317 tied the time a representative stays online to the election lifetime. This change makes the two sets match from both sides: every representative with a vote in a ballot is online, and only a representative whose votes can reach an election is online.\n\n**Every tallied vote is within the online set**\n\n- An election marks the representative of each vote that reaches it as online, in `election::vote`, before it tallies. The node did this from the vote router's `vote_matched` event; the event stays, its subscription in `node.cpp` is removed.\n- An election that outlived its time to live expires before it tallies again. Expiry ran only from `election::tick`, so it depended on the election loop. Now `vote`, `publish` and the vote broadcast check it first, and `tick` cleans up an election that has already expired.\n- The election loop reads the clock for each election it ticks. It took one timestamp for a whole batch, so an election processed late in the batch was judged by the time the batch started.\n- A debug assert in the quorum evaluation checks that every voter of the ballot is in the online set, using the new `online_reps::contains`.\n\n**Only principal representatives are online**\n\n- A vote that arrives after its election ended and a reply to a rep crawler query also mark their representative as online. Both now require the principal status carried by the vote context, the same one the vote router admits votes to elections by. Before, any representative above `representative_vote_weight_minimum` qualified.\n- `online_reps::observe` no longer checks the weight itself, since both of its callers decide before calling it.\n\nOn a running node, representatives at or below the principal weight stop counting towards the online weight, so `online_stake_total` and `representatives_online` no longer include them, and the trended weight follows as the stored samples age out. A mainnet node sampled for this change showed 7 of 64 online representatives below the principal weight, holding under 0.1% of the online weight. On the dev network every representative counts as principal, so nothing is excluded there.\n\nTests:\n\n- `election.overdue_expires_on_vote` and `election.overdue_expires_on_publish`: an overdue election expires on a vote instead of tallying it and on a published block instead of admitting it, while an election within its time to live confirms on the same vote and admits the same block.\n- `online_reps.vote_observed_per_election` (was `vote_observed_once`): each election that records a vote observes its representative.\n- `online_reps.late_vote_non_principal` and `online_reps.rep_crawler_non_principal`: a late vote and a crawler reply make a principal representative online and leave one holding exactly the principal minimum offline.\n- `vote_router.non_principal_vote_never_reaches_election` now sends the vote through the vote processor and also checks that the vote is not cached and its representative stays offline.\n- `vote_cache_processor.former_principal_vote_not_delivered`: a cached vote is not delivered to its election once its representative is no longer principal.\n\nNot in this change: the rep crawler, the vote rebroadcaster and the wallet still apply their own weight thresholds.\n",
+    "draft": false,
+    "pull_request": 5321,
+    "label": "pwojcikdev:online-set-principal-reps",
+    "created_at": "2026-12-02T19:34:57Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-03T19:47:46Z",
+    "run_id": null
+  },
+  {
     "hash": "4741663a5e8a3907bcf7544cd269cc113b396b3b",
     "type": "commit",
     "author": "pwojcikdev",
@@ -18312,6 +18360,22 @@
     "docker_tag": "gr0v1ty/nano-node:4aa3cf42b4ab561514be85dff8b5aec71a35bdce",
     "build_started_at": "2023-11-07T17:59:44Z",
     "run_id": "6788456144"
+  },
+  {
+    "hash": "4aac5f11d07d6fcdc02950a87332124c183300fb",
+    "type": "pull_request",
+    "title": "Share one RocksDB block cache across all column families",
+    "author": "RickiNano",
+    "body": "Rocksdb cache is currently allocated per column family, so each of the 16 tables gets its own fixed slice.\r\nA single shared cache is more efficient: RocksDB moves the memory to whichever tables are actually hot instead of stranding it in idle ones.\r\n\r\nread_cache now means a shared total rather than a per-table amount, so the default moves from 32 MB to 256 MB and the configurable range widens to 1-16384 MB.\r\n\r\nI have been running this setup for a few weeks without issues",
+    "draft": false,
+    "pull_request": 5182,
+    "label": "RickiNano:rocksdb-caching",
+    "created_at": "2026-09-20T16:34:25Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-03T19:47:46Z",
+    "run_id": null
   },
   {
     "hash": "4ad3629218a21327ba0d2fcde4366346e7d90ae4",
@@ -22098,6 +22162,22 @@
     "docker_tag": "gr0v1ty/nano-node:5af47d20aeadceb149abe4e99d910944b32400fb",
     "build_started_at": "2024-08-07T15:19:15Z",
     "run_id": "10287104090"
+  },
+  {
+    "hash": "5afa12be5078e1f746ada80edc292d6a7fea64f2",
+    "type": "pull_request",
+    "title": "Move the election vocabulary to nano/secure and check that lower layers include nothing from nano/node",
+    "author": "pwojcikdev",
+    "body": "Election logic is written in a handful of types that lived in `nano/node` without needing anything from the node: `nano::election_pacing`, `nano::election_behavior`, `nano::election_status` and `nano::election_extended_status`, and the `nano::vote_code` and `nano::vote_source` enums. They move to `nano/secure`, next to `nano::election_ballot`, so code written in them can live below the node layer too.\n\n- The two vote enums and their helpers move from the vote router's header to `nano/secure/vote.hpp`.\n- The behavior helpers get their own `election_behavior.cpp`.\n- The forward declarations move to `nano/secure/fwd.hpp`.\n- `confirmation_type` and `block_confirmation_info` come along inside `election_status.hpp`.\n\nFor users of these types only include paths change.\n\nNothing checked that boundary so far. Every target includes from the repository root and the executables built by default all link the node library, so a lower layer could include a node header and still build. Two did: `nano/secure/ledger.cpp` included `nano/node/make_store.hpp` without using it, and `nano/lib/work.cpp` included `nano/node/xorshift.hpp`. The code inspector in the Static Analyzers workflow now fails when a file under `nano/lib`, `nano/store` or `nano/secure` includes a `nano/node` header, and lists the offending files. `xorshift.hpp` moves to `nano/lib` and the unused include is dropped, so the check passes.\n\nThere is no behavior change. This prepares moving the election's decision logic to `nano/secure`, where it can be tested without a node.\n",
+    "draft": false,
+    "pull_request": 5324,
+    "label": "pwojcikdev:election-vocabulary-in-secure",
+    "created_at": "2026-12-03T18:06:30Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-03T19:47:46Z",
+    "run_id": null
   },
   {
     "hash": "5aff36eef5290fe949b10a8c5f75cd18a0dd9623",
@@ -37332,6 +37412,22 @@
     "run_id": "28730325446"
   },
   {
+    "hash": "973d95bba7c18ee3cec17b31587ff69e8592bce4",
+    "type": "pull_request",
+    "title": "Preserve wallet signing keys across moves, imports and watch-only additions",
+    "author": "pwojcikdev",
+    "body": "Several wallet operations could drop or downgrade keys the wallet already held, or apply only part of a request.\n\n- `account_move` into the wallet that already holds the accounts keeps them instead of erasing the entries it just wrote.\n- Moving an account into a wallet that can already sign for it keeps the destination's entry with its seed index and cached work. A destination entry that only watches the account gets the moved signing key.\n- `wallet_add_watch` leaves accounts the wallet already owns untouched instead of replacing their keys with watch-only entries.\n- Importing a backup restores its watch-only accounts, keeps the keys the destination already holds together with their derivation type and cached work, and imports a key whose plaintext is zero.\n- Changing the seed or restoring it up to an index restores each seed index directly: watch-only entries of seed accounts get their signing key, imported copies stay imported, and allocation continues after the restored range.\n- Key data the wallet cannot sign with no longer counts as an existing key. Seed restore replaces it with the seed entry instead of reporting the account as restored, and a move or an import replaces it with the incoming key.\n- `account_create` gives a watched seed account at the next index its key and returns it, instead of skipping that index and leaving the account without one.\n- `account_create` with an explicit index keeps an entry the wallet can already sign with, so an imported key at that index stays imported with its cached work and survives a later seed change.\n- `account_move` and `wallet_add_watch` validate the whole batch before changing anything, so one invalid entry leaves both wallets as they were. `wallet_add_watch` inserts the batch in one wallet transaction.\n- Seed accounts that are already open on the ledger get work precached for their current frontier rather than for an open block.\n- A representative held by several wallets is indexed in each of them and counted once. The signing key cache takes the key from any wallet that can use it, so a watch-only or locked copy in one wallet does not hide a usable key in another.\n\nMove, import, seed restore and account creation, sequential or at an explicit index, share one check for an account that already has an entry: an entry the wallet can sign with keeps its type and cached work, anything else is replaced by the incoming signing entry.\n\nNew tests: `wallet_store.import_json_watch_only`, `wallet_store.import_existing_entries`, `wallet_store.move_existing_entries`, `wallet_store.deterministic_restore_existing_entries`, `wallet_store.deterministic_insert_existing_entries`, `wallet_store.deterministic_insert_index_existing_entries`, `wallet.restore_watched_seed_accounts`, `wallet.move_accounts_batch`, `wallet.move_preserves_destination_seed_account`, `wallet.insert_watch_accounts`, `wallet.precache_opened_deterministic_accounts`, `wallets.representative_in_multiple_wallets`, `wallets.representative_watched_in_other_wallet`, and the `cli_wallet_import.sh` systest. Extended: `rpc.account_move`, `rpc.account_move_locked`, `rpc.wallet_add_watch`, `wallet.deterministic_restore_next`.\n",
+    "draft": false,
+    "pull_request": 5308,
+    "label": "pwojcikdev:wallet-key-preservation",
+    "created_at": "2026-11-27T00:22:18Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-03T19:47:46Z",
+    "run_id": null
+  },
+  {
     "hash": "97595c86158e4e8fe8092e5764a49cb614a14a21",
     "type": "pull_request",
     "pull_request": 4318,
@@ -44409,6 +44505,22 @@
     "docker_tag": "",
     "build_started_at": "2024-03-13T13:10:59Z",
     "run_id": "8265236170"
+  },
+  {
+    "hash": "b52acc3098a69948d46ea5aa8ddd8a0601354590",
+    "type": "pull_request",
+    "title": "Request and answer non-final votes with a confirm_req flag",
+    "author": "pwojcikdev",
+    "body": "A representative short of quorum on an election can only cast its final vote once enough normal votes reach it, but `confirm_req` replies carry final votes only. This lets a principal representative ask for normal votes while it still needs them, and lets nodes answer such a request from the elections they are running.\n\n## What changes\n\n- A `confirm_req` can ask for non-final votes by setting header bit `0x0008`. Releases that can still connect size a `confirm_req` from its count bits and read no other flag, so they ignore it and keep answering with final votes only.\n- A node answers a flagged request with a normal vote only from an election it is running at that root: the vote is for the election's current winner and goes through the same voting policy check as a broadcast vote. A final vote still answers first. No vote is given when no election runs at the root, when the election's winner is not in the ledger, or when the election already votes final but has not recorded that vote yet. Final and normal votes go out as separate `confirm_ack`s, since a vote carries one timestamp for all its hashes.\n- A node voting with a principal representative sets the flag on requests for its elections while it still votes normal in them. Once it votes final, and on nodes that do not vote or vote without a principal representative, requests stay final-only.\n\n## How it is put together\n\n- `nano::vote_intent` (root, hash, type) is the vote an election casts. `election::voting_for ()` reports it; the paced vote broadcast and the final vote cast on first quorum take their vote from it, and `vote_generator::vote` takes it.\n- `nano::vote_reply_handler` decides how a request is answered, one answer per requested block: the block held at the root and the permit for the vote that answers. It needs only the ledger, the voting policy and an injected `intent_query`, which the node wires to the new `active_elections::voting_for (root)`, so its tests run without a node. `vote_replier` keeps the queue, the threads, the signing and the sending.\n- The wallets record whether a local representative is principal, on insert and on every representative refresh, using the online stake's principal rule; the node reports it as `is_principal ()`.\n- The election snapshot carries the finality worth requesting. The solicitor keeps each channel's requests apart by that kind and sends each kind in confirm_req messages of its own; the per channel message budget counts both.\n- New stats: `request_non_final` (replier and solicitor) and `reply_normal`.\n\n## Tests\n\n- A node-free `vote_reply_handler` suite: lookup by hash and by root, request order, and every way the normal vote path gives or withholds a vote.\n- Election tests for `voting_for` and the snapshot's finality, wallet tests for the principal flag, `confirm_req` flag round trips including the extended count, solicitor planning and flushing per kind, and replier tests for normal replies over a real `confirm_req`.\n\n## Follow-ups\n\n- A normal reply signs a fresh vote per request, like final replies do; only the replier's per channel queue limits it, not the election's own broadcast pacing. Reusing the election's last broadcast vote is an option if that turns out to matter.\n- The id-carrying `vote_req`/`vote_ack` pair, with per-entry statuses and exact qualified roots, is separate work.\n\n",
+    "draft": false,
+    "pull_request": 5322,
+    "label": "pwojcikdev:vote-reply-normal-votes",
+    "created_at": "2026-12-03T14:20:16Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-03T19:47:46Z",
+    "run_id": null
   },
   {
     "hash": "b52e7615ccbffd046bde0ae91fa514bf8cbee09f",
@@ -58085,6 +58197,22 @@
     "docker_tag": "gr0v1ty/nano-node:ee9da7f20c86d78d0ca73fd9ccff8b868cb21434",
     "build_started_at": "2025-11-06T19:43:08Z",
     "run_id": "19147801954"
+  },
+  {
+    "hash": "eeb4437f90fd074fa0d4f839c59a9c170939ce55",
+    "type": "pull_request",
+    "title": "Let elections report their vote as a vote_intent and decide vote replies in a handler",
+    "author": "pwojcikdev",
+    "body": "Two refactors split out of #5322 so they can be reviewed and merged on their own. Neither changes behaviour.\n\n## What changes\n\n- `nano::vote_intent` (root, hash, type) is the vote an election casts. `election::voting_for ()` reports it, or nothing while the node does not vote or once the election ended without a decision. The paced vote broadcast and the final vote cast on first quorum both take their vote from it, so the rule for what an election votes exists in one place, and `vote_generator::vote` takes the intent in place of a loose root, hash and type. `voting_for ()` reads the last tally instead of re-tallying, so asking an election for its vote leaves it untouched.\n- `nano::vote_reply_handler`, declared above `vote_replier`, turns a vote request into one answer per requested block: the block held at its root, if any, and the permit of the vote that answers for it. `vote_replier` keeps the queue, the threads, the signing and the sending, and counts each answer as before. The handler needs only a ledger and the voting policy, so its decisions are tested without a node.\n\n## Tests\n\n- Election tests for `voting_for`: a normal vote before quorum, a final vote after quorum and once confirmed, and no vote on a node that does not vote or for an election that ended without a decision. A vote generator test sends one intent of each type down its own path.\n- A node-free `vote_reply_handler` suite: an unknown block, a cemented block, a held block without a final vote, a request naming a fork this node does not have, and answers kept in request order.\n\n",
+    "draft": false,
+    "pull_request": 5323,
+    "label": "pwojcikdev:vote-intent-and-request-handler",
+    "created_at": "2026-12-03T14:24:52Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-03T19:47:46Z",
+    "run_id": null
   },
   {
     "hash": "eec24a30fb2f4d7ede106272bff158f935ca7ba0",
