@@ -8677,6 +8677,22 @@
     "run_id": "29838671433"
   },
   {
+    "hash": "23687d29db20b5a03ee5c9fb5367d1494fe7e911",
+    "type": "pull_request",
+    "title": "Request and answer non-final votes with a confirm_req flag",
+    "author": "pwojcikdev",
+    "body": "A representative short of quorum on an election can only cast its final vote once enough normal votes reach it, but `confirm_req` replies carry final votes only. This lets a principal representative ask for normal votes while it still needs them, and lets nodes answer such a request from the elections they are running.\n\n## What changes\n\n- A `confirm_req` can ask for non-final votes by setting header bit `0x0008`. Releases that can still connect size a `confirm_req` from its count bits and read no other flag, so they ignore it and keep answering with final votes only.\n- A node answers a flagged request with a normal vote only from an election it is running at that root: the vote is for the election's current winner and goes through the same voting policy check as a broadcast vote. A final vote still answers first. No vote is given when no election runs at the root, when the election's winner is not in the ledger, or when the election already votes final but has not recorded that vote yet. Final and normal votes go out as separate `confirm_ack`s, since a vote carries one timestamp for all its hashes.\n- A node voting with a principal representative sets the flag on requests for its elections while it still votes normal in them. Once it votes final, and on nodes that do not vote or vote without a principal representative, requests stay final-only.\n\n## How it is put together\n\n- `nano::vote_intent` (root, hash, type) is the vote an election casts. `election::voting_for ()` reports it; the paced vote broadcast and the final vote cast on first quorum take their vote from it, and `vote_generator::vote` takes it.\n- `nano::vote_reply_handler` decides how a request is answered, one answer per requested block: the block held at the root and the permit for the vote that answers. It needs only the ledger, the voting policy and an injected `intent_query`, which the node wires to the new `active_elections::voting_for (root)`, so its tests run without a node. `vote_replier` keeps the queue, the threads, the signing and the sending.\n- The wallets record whether a local representative is principal, on insert and on every representative refresh, using the online stake's principal rule; the node reports it as `is_principal ()`.\n- The election snapshot carries the finality worth requesting. The solicitor keeps each channel's requests apart by that kind and sends each kind in confirm_req messages of its own; the per channel message budget counts both.\n- New stats: `request_non_final` (replier and solicitor) and `reply_normal`.\n\n## Tests\n\n- A node-free `vote_reply_handler` suite: lookup by hash and by root, request order, and every way the normal vote path gives or withholds a vote.\n- Election tests for `voting_for` and the snapshot's finality, wallet tests for the principal flag, `confirm_req` flag round trips including the extended count, solicitor planning and flushing per kind, and replier tests for normal replies over a real `confirm_req`.\n\n## Follow-ups\n\n- A normal reply signs a fresh vote per request, like final replies do; only the replier's per channel queue limits it, not the election's own broadcast pacing. Reusing the election's last broadcast vote is an option if that turns out to matter.\n- The id-carrying `vote_req`/`vote_ack` pair, with per-entry statuses and exact qualified roots, is separate work.\n\n",
+    "draft": false,
+    "pull_request": 5322,
+    "label": "pwojcikdev:vote-reply-normal-votes",
+    "created_at": "2026-12-03T14:20:16Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-04T10:00:11Z",
+    "run_id": null
+  },
+  {
     "hash": "237662cae991a3db2df50a6d3be3c93988c9ca24",
     "type": "pull_request",
     "title": "Vote rebroadcasting overhaul",
@@ -54863,6 +54879,20 @@
     "landed_at": "2024-02-22T16:46:22Z"
   },
   {
+    "hash": "e0b94a5542ec34d2b3d11ab71b40bb9b3023375d",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Move the election vocabulary to nano/secure and check that lower layers include nothing from nano/node (#5324)\n\n* Move xorshift.hpp from nano/node to nano/lib\n\nnano/lib/work.cpp draws its work attempts from it, so the header\nbelongs to the lowest layer that uses it. The OpenCL work code in\nnano/node is its only other user.\n\n* Check that code below the node layer includes nothing from nano/node\n\nEvery target includes from the repository root, and the executables\nbuilt by default all link the node library. So a file in nano/lib,\nnano/store or nano/secure could include a node header and still build.\nThe code inspector now fails on such an include and lists the\noffending files.\n\nThe ledger included nano/node/make_store.hpp without using anything\nfrom it. That include is removed, so the check passes.\n\n* Move election pacing, behavior, status and the vote codes to nano/secure\n\nnano::election_pacing, nano::election_behavior, nano::election_status\nand nano::election_extended_status move from nano/node to nano/secure,\nand the nano::vote_code and nano::vote_source enums move from the vote\nrouter's header to nano/secure/vote.hpp. Their helpers and forward\ndeclarations move with them, and confirmation_type and\nblock_confirmation_info ride along in election_status.hpp.\n\nThese are the types election logic is written in. With them in\nnano/secure, that logic can live below the node layer too. For their\nusers only include paths change.",
+    "pull_request": "5324",
+    "created_at": "2026-12-04T02:10:17Z",
+    "landed_at": "2026-12-04T02:10:17Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-04T10:00:11Z",
+    "run_id": null
+  },
+  {
     "hash": "e0bee6991a47a6552632c3d8ea93e1f88be15fff",
     "type": "pull_request",
     "title": "Fix wallet lock state races",
@@ -56958,6 +56988,20 @@
     "build_status": "pass",
     "docker_tag": "gr0v1ty/nano-node:e9c26c9fbb29948ab36e5d256f6a4a3ecfc13912",
     "landed_at": "2023-09-01T11:43:35Z"
+  },
+  {
+    "hash": "e9dbf9c5e72fb13c38381c5becd26c3692ed197f",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Ignore frontier replies to a cursor the head has left (#5325)\n\nA frontier scan head advances once it has collected enough replies for\nits current cursor, but it credited every reply in its range to the\npage it was on when the reply arrived. A request picked before the head\nadvanced and answered after it counted toward the next page, so that\npage advanced on fewer replies to its own cursor than configured. After\na head wrapped around to the start of its range, a late reply to the\nlast page offered accounts from the far end of the range as candidates\nfor the first page, which could skip the range on that sweep.\n\nA reply now counts only when its start is the head's current cursor.\nAny other reply is counted as stale and changes nothing in the index.",
+    "pull_request": "5325",
+    "created_at": "2026-12-04T02:06:31Z",
+    "landed_at": "2026-12-04T02:06:31Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-04T10:00:11Z",
+    "run_id": null
   },
   {
     "hash": "e9eaaef66ad6e7256cc5cebed4ce8ea11c50ec36",
@@ -59328,6 +59372,22 @@
     "built_at": "2023-09-21T07:26:43Z",
     "build_status": "pass",
     "docker_tag": "gr0v1ty/nano-node:f28e7c460d345dad37993571b070ae5ef2507e37"
+  },
+  {
+    "hash": "f2b5c9c724566998c25c4c2782d5d01adb3df212",
+    "type": "pull_request",
+    "title": "Let elections report their vote as a vote_intent and decide vote replies in a handler",
+    "author": "pwojcikdev",
+    "body": "Two refactors split out of #5322 so they can be reviewed and merged on their own. Neither changes behaviour.\n\n## What changes\n\n- `nano::vote_intent` (root, hash, type) is the vote an election casts. `election::voting_for ()` reports it, or nothing while the node does not vote or once the election ended without a decision. The paced vote broadcast and the final vote cast on first quorum both take their vote from it, so the rule for what an election votes exists in one place, and `vote_generator::vote` takes the intent in place of a loose root, hash and type. `voting_for ()` reads the last tally instead of re-tallying, so asking an election for its vote leaves it untouched.\n- `nano::vote_reply_handler`, declared above `vote_replier`, turns a vote request into one answer per requested block: the block held at its root, if any, and the permit of the vote that answers for it. `vote_replier` keeps the queue, the threads, the signing and the sending, and counts each answer as before. The handler needs only a ledger and the voting policy, so its decisions are tested without a node.\n\n## Tests\n\n- Election tests for `voting_for`: a normal vote before quorum, a final vote after quorum and once confirmed, and no vote on a node that does not vote or for an election that ended without a decision. A vote generator test sends one intent of each type down its own path.\n- A node-free `vote_reply_handler` suite: an unknown block, a cemented block, a held block without a final vote, a request naming a fork this node does not have, and answers kept in request order.\n\n",
+    "draft": false,
+    "pull_request": 5323,
+    "label": "pwojcikdev:vote-intent-and-request-handler",
+    "created_at": "2026-12-03T14:24:52Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-04T10:00:11Z",
+    "run_id": null
   },
   {
     "hash": "f2bd7e37e7182c84ded382998fb9109a20fe5cc6",
