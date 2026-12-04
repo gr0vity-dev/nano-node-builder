@@ -1,0 +1,111 @@
+23687d29db20b5a03ee5c9fb5367d1494fe7e911: Pulling from gr0v1ty/nano-node
+245c91b0e5fd: Pulling fs layer
+07b45aa634df: Pulling fs layer
+03116e841156: Pulling fs layer
+e1c01dcbbec6: Pulling fs layer
+e18c3716552b: Pulling fs layer
+b6abb57b4190: Pulling fs layer
+3b125f3cbfd4: Pulling fs layer
+ea3ed2436a8a: Pulling fs layer
+4f4fb700ef54: Pulling fs layer
+d4758aa1919f: Pulling fs layer
+71077a1575e4: Pulling fs layer
+d4758aa1919f: Waiting
+3b125f3cbfd4: Waiting
+71077a1575e4: Waiting
+ea3ed2436a8a: Waiting
+4f4fb700ef54: Waiting
+e1c01dcbbec6: Waiting
+e18c3716552b: Waiting
+b6abb57b4190: Waiting
+07b45aa634df: Verifying Checksum
+07b45aa634df: Download complete
+245c91b0e5fd: Verifying Checksum
+245c91b0e5fd: Download complete
+e18c3716552b: Verifying Checksum
+e18c3716552b: Download complete
+e1c01dcbbec6: Verifying Checksum
+e1c01dcbbec6: Download complete
+b6abb57b4190: Verifying Checksum
+b6abb57b4190: Download complete
+3b125f3cbfd4: Download complete
+03116e841156: Verifying Checksum
+03116e841156: Download complete
+4f4fb700ef54: Download complete
+ea3ed2436a8a: Download complete
+245c91b0e5fd: Pull complete
+07b45aa634df: Pull complete
+71077a1575e4: Verifying Checksum
+71077a1575e4: Download complete
+d4758aa1919f: Verifying Checksum
+d4758aa1919f: Download complete
+03116e841156: Pull complete
+e1c01dcbbec6: Pull complete
+e18c3716552b: Pull complete
+b6abb57b4190: Pull complete
+3b125f3cbfd4: Pull complete
+ea3ed2436a8a: Pull complete
+4f4fb700ef54: Pull complete
+d4758aa1919f: Pull complete
+71077a1575e4: Pull complete
+Digest: sha256:23518e2bf016f12b0156b1824ae14d6d0c8eaf4169a962e485e0a7cded242b63
+Status: Downloaded newer image for gr0v1ty/nano-node:23687d29db20b5a03ee5c9fb5367d1494fe7e911
+docker.io/gr0v1ty/nano-node:23687d29db20b5a03ee5c9fb5367d1494fe7e911
+INFO:nanolab.infra.docker_service:docker.image.pulled | {'tag': 'gr0v1ty/nano-node:23687d29db20b5a03ee5c9fb5367d1494fe7e911'}
+Traceback (most recent call last):
+  File "<string>", line 6, in <module>
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/nanolab/main.py", line 13, in main
+    arg_parse.run()
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/nanolab/interface/argparse_commands.py", line 131, in run
+    network_filename=environ.get('NL_CONF_FILE', 'nl_config.toml')).execute(final_config)
+                                                                    ^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/nanolab/app/cli_runner.py", line 23, in execute
+    self._scenario.execute(config)
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/nanolab/app/run_test_scenario.py", line 20, in execute
+    self._execute_command(command_config, context)
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/nanolab/app/run_test_scenario.py", line 24, in _execute_command
+    command.execute()
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/nanolab/commands/bash_command.py", line 49, in execute
+    self._executor.execute_foreground(
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/nanolab/commands/services/subprocess_executor.py", line 20, in execute_foreground
+    raise subprocess.CalledProcessError(status, command)
+subprocess.CalledProcessError: Command 'nanomock --path "${NL_CONF_DIR:-.}" --project_name "${NL_PROJECT_NAME:-nanomock}" start && nanomock --path "${NL_CONF_DIR:-.}" --project_name "${NL_PROJECT_NAME:-nanomock}" init_wallets' returned non-zero exit status 1.
+SUCCESS: True
+SUCCESS: True
+SUCCESS: True
+SUCCESS: True
+SUCCESS: True
+INFO: nanomock data has been copied to your current working directory.
+INFO: Log level : info
+INFO: Log level : info
+INFO: Log level : info
+INFO: Log level : info
+INFO: Log level : info
+SUCCESS: Docker Compose file created at /home/runner/work/nano-node-builder/nano-node-builder/nano_nodes/docker-compose.yml
+SUCCESS: run completed.
+SUCCESS: stop_containers completed.
+SUCCESS: reset_nodes_data completed.
+SUCCESS: True
+SUCCESS: True
+INFO: nanomock data has been copied to your current working directory.
+INFO: Log level : info
+INFO: Log level : info
+INFO: Log level : info
+INFO: Log level : info
+INFO: Log level : info
+The network 'nl_nano-local' already exists.
+SUCCESS: Docker Compose file created at /home/runner/work/nano-node-builder/nano-node-builder/nano_nodes/docker-compose.yml
+SUCCESS: run completed.
+INFO: Starting Docker containers: all configured services
+ERROR: Command failed (1): time="2026-12-04T10:37:40Z" level=warning msg="/home/runner/work/nano-node-builder/nano-node-builder/nano_nodes/docker-compose.yml: the attribute `version` is obsolete, it will be ignored, please remove it to avoid potential confusion"
+ nl_pr2_exporter Pulling 
+ nl_pr4_exporter Pulling 
+ nl_pr1_exporter Pulling 
+ nl_genesis_exporter Pulling 
+ nl_pr3_exporter Pulling 
+ nl_pr4_exporter Error Head "https://registry-1.docker.io/v2/gr0v1ty/nano-prom-exporter/manifests/853a6c2f0934c99fe5a388994ddf2f3176139716": received unexpected HTTP status: 502 Bad Gateway
+ nl_pr1_exporter  Interrupted
+ nl_genesis_exporter  Interrupted
+ nl_pr3_exporter  Interrupted
+ nl_pr2_exporter  Interrupted
+Error response from daemon: Head "https://registry-1.docker.io/v2/gr0v1ty/nano-prom-exporter/manifests/853a6c2f0934c99fe5a388994ddf2f3176139716": received unexpected HTTP status: 502 Bad Gateway
