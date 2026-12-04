@@ -1613,6 +1613,20 @@
     "run_id": "12262873965"
   },
   {
+    "hash": "07aac3272facf47e7a5dc76f6b79e054d8bbd04d",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Rename a frontier scan test local that Windows defines away (#5326)\n\n<minwindef.h> defines far and near as empty macros, so MSVC read the\nstale_reply_after_wrap_around test's far account as missing and failed\nto compile core_test.",
+    "pull_request": "5326",
+    "created_at": "2026-12-04T14:49:03Z",
+    "landed_at": "2026-12-04T14:49:03Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-04T18:51:06Z",
+    "run_id": null
+  },
+  {
     "hash": "08008d4830e718a47a568abdba6e4a2fd21369c3",
     "type": "commit",
     "author": "gr0vity-dev",
@@ -12524,6 +12538,22 @@
     "run_id": "8377740510"
   },
   {
+    "hash": "3352c85b04d002cdb97fe7ff9bc78ed0bd6c6490",
+    "type": "pull_request",
+    "title": "Disable the rep crawler in vote replier tests that count replies",
+    "author": "pwojcikdev",
+    "body": "The rep crawler ends every crawl by sending the node a `confirm_req` for one of its own cemented blocks over the loopback channel, which on the dev network happens about every 1 to 1.5 s. Once a test has inserted a voting representative, the dispatcher hands that request to the vote replier, where it counts as a `request` and, for the cemented block it names, a `reply_final`. A test asserting exact replier counts fails whenever the crawler's request lands inside its window: `vote_replier.overfill_evicts_oldest` saw four requests where it expected three in a parallel full run on LMDB. Adding a 2 s wait after its key insert reproduces that on every run.\n\nThe vote replier tests that hold a voting representative and assert exact replier counts or queue sizes now start their node with `disable_rep_crawler`, as the message dispatcher tests already do: `unknown_block`, `block_not_eligible`, `integration_confirm_req`, `multiple_representatives`, `channel_full_deferred`, `channel_dead_discarded` and `overfill_evicts_oldest`. The other tests in the suite either have no voting representative or assert only on the replies sent to their own test channel, which the crawler's loopback replies never reach, and `epoch_conflict` already disables the crawler.\n",
+    "draft": false,
+    "pull_request": 5330,
+    "label": "pwojcikdev:vote-replier-rep-crawler-flake",
+    "created_at": "2026-12-04T17:26:59Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-04T18:51:06Z",
+    "run_id": null
+  },
+  {
     "hash": "336aff9a3de10097577ac389d8a4a162071726bb",
     "type": "pull_request",
     "title": "Extend telemetry data",
@@ -12697,6 +12727,22 @@
     "build_started_at": "2023-11-08T14:25:03Z",
     "run_id": "6799598907",
     "landed_at": "2023-11-07T16:56:09Z"
+  },
+  {
+    "hash": "34567627f03fb316b8d95956c6d42bda10e2bfed",
+    "type": "pull_request",
+    "title": "Observe online representatives in elections and count only principal ones",
+    "author": "pwojcikdev",
+    "body": "An election tallies every vote it holds, and the quorum delta derives from the weight of the representatives that are online. #5317 tied the time a representative stays online to the election lifetime. This change makes the two sets match from both sides: every representative with a vote in a ballot is online, and only a representative whose votes can reach an election is online.\n\n**Every tallied vote is within the online set**\n\n- An election marks the representative of each vote that reaches it as online, in `election::vote`, before it tallies. The node did this from the vote router's `vote_matched` event; the event stays, its subscription in `node.cpp` is removed.\n- An election that outlived its time to live expires before it tallies again. Expiry ran only from `election::tick`, so it depended on the election loop. Now `vote`, `publish` and the vote broadcast check it first, and `tick` cleans up an election that has already expired.\n- The election loop reads the clock for each election it ticks. It took one timestamp for a whole batch, so an election processed late in the batch was judged by the time the batch started.\n- A debug assert in the quorum evaluation checks that every voter of the ballot is in the online set, using the new `online_reps::contains`.\n\n**Only principal representatives are online**\n\n- A vote that arrives after its election ended and a reply to a rep crawler query also mark their representative as online. Both now require the principal status carried by the vote context, the same one the vote router admits votes to elections by. Before, any representative above `representative_vote_weight_minimum` qualified.\n- `online_reps::observe` no longer checks the weight itself, since both of its callers decide before calling it.\n\nOn a running node, representatives at or below the principal weight stop counting towards the online weight, so `online_stake_total` and `representatives_online` no longer include them, and the trended weight follows as the stored samples age out. A mainnet node sampled for this change showed 7 of 64 online representatives below the principal weight, holding under 0.1% of the online weight. On the dev network every representative counts as principal, so nothing is excluded there.\n\nTests:\n\n- `election.overdue_expires_on_vote` and `election.overdue_expires_on_publish`: an overdue election expires on a vote instead of tallying it and on a published block instead of admitting it, while an election within its time to live confirms on the same vote and admits the same block.\n- `online_reps.vote_observed_per_election` (was `vote_observed_once`): each election that records a vote observes its representative.\n- `online_reps.late_vote_non_principal` and `online_reps.rep_crawler_non_principal`: a late vote and a crawler reply make a principal representative online and leave one holding exactly the principal minimum offline.\n- `vote_router.non_principal_vote_never_reaches_election` now sends the vote through the vote processor and also checks that the vote is not cached and its representative stays offline.\n- `vote_cache_processor.former_principal_vote_not_delivered`: a cached vote is not delivered to its election once its representative is no longer principal.\n\nNot in this change: the rep crawler, the vote rebroadcaster and the wallet still apply their own weight thresholds.\n",
+    "draft": false,
+    "pull_request": 5321,
+    "label": "pwojcikdev:online-set-principal-reps",
+    "created_at": "2026-12-02T19:34:57Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-04T18:51:06Z",
+    "run_id": null
   },
   {
     "hash": "345e1d8ac67a0fb5b093a972c147ef831183a963",
@@ -26931,6 +26977,20 @@
     "landed_at": "2024-05-13T16:56:04Z"
   },
   {
+    "hash": "6cde25d80efbbf68627f1a4dad3744632146be72",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Preserve wallet signing keys across moves, imports and watch-only additions (#5308)\n\n* Preserve signing keys when moving accounts within the same wallet\n\nValidate same-wallet moves without erasing the entry just inserted. Exercise imported and deterministic keys through account_move, along with missing, watch-only, and locked entries.\n\n* Keep owned wallet keys when adding watch-only accounts\n\nOnly create a watch entry if the key is absent. Verify wallet_add_watch preserves both an imported private key and a deterministic account.\n\n* Restore watch-only accounts from wallet backups\n\nUse the stored watch marker during import. Preserve existing signing keys and recover an imported signing key even when its plaintext is zero.\n\n* Restore signing access to watched seed accounts\n\nRestore each requested seed index directly. Upgrade matching watch entries, retain imported keys and keep the next allocation at the correct index.\n\n* Validate the entire account batch before moving wallet entries\n\nPrepare all destination entries in the wallet transaction before changing either wallet. Preserve both wallets when a missing or watch-only source account makes the move fail.\n\n* Add watched wallet accounts in a single validated batch\n\nDecode every address and validate all wallet keys before inserting any entries. Check the password and insert the full batch in one wallet write transaction.\n\n* Preserve existing signing keys and their derivation type on wallet import\n\n* Precache work for the current frontier of restored wallet accounts\n\n* Preserve existing signing entries when moving accounts between wallets\n\n* Keep representatives available across duplicate wallet entries\n\nTrack each wallet that holds a representative while counting its weight once. Deduplicate keys after unlocking a usable signing key so a locked or watch-only copy cannot hide another wallet.\n\n* Replace wallet entries that cannot sign when restoring or allocating seed accounts\n\nSeed restore kept any nonzero entry, so key data the wallet cannot sign\nwith stayed in place while its account was reported as restored.\nAllocating the next seed account skipped every index whose account\nexisted, so a watched seed account never got its key.\n\nMove, import, seed restore and allocation now share one check: an entry\nthe wallet can sign with keeps its type and cached work, anything else\nis replaced by the incoming signing entry.\n\n* Cover existing wallet entries in import, move and watch batch tests\n\nImport and move over a watch-only, an unusable, a seed and an imported\ndestination entry, a source entry that cannot be read, a watch batch\nrefused by a locked wallet or an invalid key, and a representative scan\nthat meets a watch-only copy before the wallet holding the key.\n\n* Keep signing entries when creating an account at an explicit index\n\nCreating an account at an explicit seed index overwrote whatever the\nwallet held for that account. An imported key became a seed entry and\nlost its cached work, and the next seed change deleted it.\n\nThe indexed insert now writes through the signing entry check and\nreports whether it wrote the entry or kept one the wallet can already\nsign with. Sequential allocation and seed restore are built on it, and\nthe wallet logs which of the two happened.",
+    "pull_request": "5308",
+    "created_at": "2026-12-04T15:31:26Z",
+    "landed_at": "2026-12-04T15:31:26Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-04T18:51:06Z",
+    "run_id": null
+  },
+  {
     "hash": "6ce536a38cf71f4bcecafe150b7af2525af73d23",
     "type": "commit",
     "author": "pwojcikdev",
@@ -28554,6 +28614,22 @@
     "docker_tag": "gr0v1ty/nano-node:73a3be8ad72ebca63a4ea513a6eaf78ecdc8bbd8"
   },
   {
+    "hash": "73aae655b997ef0c6a20eaabfa1d338b22822539",
+    "type": "pull_request",
+    "title": "Add the vote_req, vote_ack and vote_publish messages with versioned votes",
+    "author": "pwojcikdev",
+    "body": "A `confirm_ack` carries only block hashes, so a vote for a block the receiver does not hold cannot be tied to the root it competes at unless an election for that block already exists. A `confirm_req` carries no id, so a requester cannot match replies to its requests or pace a peer by them. And a vote on the wire has no room for a version, so its signed content can never grow without a new message for every place a vote travels. This PR adds the message formats that fix all three: a vote request and answer pair with ids and exact qualified roots, a flood message for votes, and a framing that carries each vote's version. Votes stay at version 1; nothing sends the new messages yet.\n\n## Qualified roots on the wire\n\n`nano::qualified_root` gets a compact 33 byte form: the root, then one byte for its shape. A qualified root takes only two shapes, previous equal to the root, or previous zero for the first block of an account, so the byte is `0` or `1` and any other value is malformed. `nano::qualified_hash` pairs a block hash with the qualified root the block sits at, 65 bytes on the wire. The plain 32 byte root `confirm_req` uses is ambiguous where a root is both an existing block's hash and an opened account; the qualified root is not.\n\n## Votes on the wire\n\nA vote's wire form is its body: account, signature, packed timestamp and hashes, which says neither how many hashes it holds nor which version it is. Messages that carry several votes frame each body:\n\n```\n[1]       hash count\n[1]       vote version, 1 today\n[...]     body: [32] account, [64] signature, [8] timestamp, [N x 32] hashes\n```\n\nA frame naming a version the node cannot read makes the message malformed, and an ack stops reading votes at the first one it cannot read. `confirm_ack` keeps carrying the bare body, with the hash count and the version in its header.\n\nEvery request names the highest vote version its sender reads, so an answer never holds a vote the requester cannot parse.\n\n## Ack entries\n\n`nano::messages::vote_ack_entry` is a `qualified_hash` plus one status byte that says how a requested block is answered:\n\n| Value | Status | Meaning |\n|---|---|---|\n| 0 | `unknown` | No block at this root, the hash echoes the request |\n| 1 | `same` | The requested block is held, no vote for it in the ack |\n| 2 | `same_normal` | The requested block is held, a normal vote for it is in the ack |\n| 3 | `same_final` | The requested block is held, a final vote for it is in the ack |\n| 4 | `fork` | A different block is held at this root, named by the hash, no vote for it in the ack |\n| 5 | `fork_normal` | A different block, with a normal vote for it in the ack |\n| 6 | `fork_final` | A different block, with a final vote for it in the ack |\n\nAny other value is malformed. An entry reads without the request it answers, and a fork the replying node holds shows up with the root it competes at.\n\n## New messages: `vote_req` (0x10), `vote_ack` (0x11) and `vote_publish` (0x12)\n\n```\nvote_req\n[8]       id, big endian\n[1]       flags: 0x01 include non-final votes, otherwise only final votes are wanted\n[1]       highest vote version the requester reads, at least 1\n[1]       count of requested blocks, 1 to 255\n[N x 65]  requested blocks, each a qualified_hash\n\nvote_ack\n[8]       id of the request it answers, big endian\n[1]       flags: 0x01 refused, no entries or votes follow\n[1]       count of entries, one per requested block in request order, 0 when refused\n[N x 66]  entries, each a vote_ack_entry\n[1]       count of votes\n[M x ...] votes, each framed\n\nvote_publish\n[1]       flags: 0x01 rebroadcasted by a peer, not sent by the node of the representative that signed the vote\n[...]     one vote, framed\n```\n\nA request gets exactly one ack, holding as many votes as fit the 16 bit payload length: with 255 entries that is five votes of 255 hashes each. An answer without entries, and a refusal that carries entries or votes, are malformed. `vote_publish` floods a vote the way `publish` floods a block and carries no id; one vote per message keeps the duplicate filter effective. All three put the payload length in the header extensions and ignore bytes past their fields, which leaves room for fields added later.\n\nRealtime connections accept all three. The dispatcher drops `vote_req` and `vote_ack` for now, counted under `message_drop`, and hands the vote of a `vote_publish` to the vote processor the way it does for a `confirm_ack`: as a rebroadcast when the flag is set, so the rep crawler does not take the peer for the representative, with the zero account and peering-only drops, and releasing the duplicate filter when the processor refuses it.\n\n## Changes to existing messages\n\n- `confirm_req` asks for non-final votes with header bit `0x0008`. Older nodes read only the count and the bit that selects its encoding, so they ignore the flag and keep answering with final votes.\n- `confirm_req` and `confirm_ack` hold a vote version in the `0x0f00` bits of their header extensions, where every node writes the block type `not_a_block` (1) and none reads it back. In a `confirm_ack` it is the version of the vote, which decides the length of its body, and a version the node cannot read is refused with the header. In a `confirm_req` it is the highest version the requester reads, and 0 is malformed. Every node writes 1, which reads as version 1, so the bytes on the wire do not change.\n- `vote_relay_req` names each requested block as a `qualified_hash` and carries the highest vote version its sender reads after its flags.\n- `vote_relay_ack` carries its votes framed.\n- The relay pair moves to 0x13 and 0x14, behind the direct vote messages.\n\nNeither relay message has been released, so their formats and numbers change in place.\n\n## Duplicate filter\n\nA vote is digested by its body alone, under a domain that names its version, which a `confirm_ack` takes from its header and a `vote_publish` from the vote's frame. One vote therefore counts once whether it arrives in a `confirm_ack` or a `vote_publish`, rebroadcast or not, and a `vote_publish` cannot get a vote already seen past the filter again by appending bytes the parser ignores. A `vote_publish` whose vote cannot be located digests as a whole and the parser refuses it.\n\n## Compatibility\n\nA v28 node closes the connection on a message type it does not know, so `vote_req`, `vote_ack` and `vote_publish` may only go to peers that understand them; older peers keep getting `confirm_req` and `confirm_ack`. The senders that add this check come with the follow-ups that send the messages.\n\n## Tests\n\n- `numbers`: compact qualified root round trip for both shapes, malformed shape bytes.\n- `qualified_hash` (new file): round trip, the same root apart in its two shapes, malformed input.\n- `vote_ack_entry` (new file): round trip of every status, fixed wire values, malformed status bytes, which statuses carry a vote.\n- `vote`: the frame layout, framed and bare round trips, frames and bodies cut short, unknown versions, locating the body of a framed vote.\n- `message`: `confirm_req` finality flag next to both count encodings; the vote version in both confirm headers; relay request entries and version byte; relay ack framed votes and batching up to the payload limit; `vote_req` and `vote_ack` round trips, defaults, refusals, malformed and inconsistent payloads, maximum sizes and an unreadable vote ending an ack; `vote_publish` layout, rebroadcast flag, malformed payloads and trailing bytes.\n- `deserialize_message`: samples of the new and changed messages run through the shared truncation, trailing byte, length mismatch and round trip tests; an unknown `confirm_ack` version refused with the header and a `confirm_req` naming version 0 refused with its payload; `vote_publish` carrying the digest it was filtered under; votes in `vote_ack` and `vote_publish` sharing one instance through the vote uniquer.\n- `message_filter`: `vote_publish` is deduplicated; one vote digests alike in both messages, rebroadcast or with bytes appended; a vote that cannot be located matches none.\n- `message_dispatcher`: `vote_publish` live and rebroadcast sources, zero account, peering-only and refused votes.\n- `tcp_server`: realtime connections take `vote_req`, `vote_ack` and `vote_publish`; a duplicate `vote_publish` is counted without closing the connection; one dropped by a full queue leaves the filter; a vote seen in a `confirm_ack` is a duplicate in a `vote_publish`.\n",
+    "draft": false,
+    "pull_request": 5328,
+    "label": "pwojcikdev:vote-request-messages",
+    "created_at": "2026-12-04T17:16:02Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-04T18:51:06Z",
+    "run_id": null
+  },
+  {
     "hash": "73ab165ebb9227a7010195532c83e3d92f4eb466",
     "type": "pull_request",
     "pull_request": 4479,
@@ -29731,6 +29807,20 @@
     "build_started_at": "2026-03-25T03:34:59Z",
     "run_id": "23523633713",
     "landed_at": "2026-03-25T01:22:42Z"
+  },
+  {
+    "hash": "77faec61f695030bf39dcece2fb69e5518abf6e8",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Let elections report their vote as a vote_intent and decide vote replies in a handler (#5323)\n\n* Let an election report the vote it casts as a nano::vote_intent\n\nelection::voting_for () returns the block an election votes for and\nwhether the vote is final, or nothing while the node does not vote or\nonce the election ended without a decision. The paced vote broadcast\nand the final vote cast on first quorum both take their vote from it,\nand vote_generator::vote takes the intent in place of a loose root,\nhash and type, so the rule for what an election votes exists once.\n\nvoting_for () reads the last tally instead of re-tallying, so asking\nan election for its vote leaves the election untouched.\n\n* Decide vote replies in a vote_reply_handler apart from the replier\n\nThe new nano::vote_reply_handler turns a request into one answer per\nrequested block: the block held at its root, if any, and the permit of\nthe vote that answers for it. vote_replier keeps the queue, the\nthreads, the signing and the sending, and counts each answer as before.\n\nThe handler needs only a ledger and the voting policy, so its\ndecisions are tested against a bare ledger instead of a running node.",
+    "pull_request": "5323",
+    "created_at": "2026-12-04T14:51:02Z",
+    "landed_at": "2026-12-04T14:51:02Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-04T18:51:06Z",
+    "run_id": null
   },
   {
     "hash": "780a2d9b05517516fd29bba039f0dd81f22a9125",
@@ -36434,6 +36524,22 @@
     "docker_tag": "gr0v1ty/nano-node:937a6032f9f26f8dd27011304e4385acc3f6a28d",
     "build_started_at": "2026-09-10T13:50:17Z",
     "run_id": "34569395672"
+  },
+  {
+    "hash": "937b96f7e074f4279f2b0ae889f66a510ae78b4f",
+    "type": "pull_request",
+    "title": "Write the payload length into the header when serializing",
+    "author": "pwojcikdev",
+    "body": "asc_pull and vote_relay messages declare their payload length in the header extensions. Until now the length was stored in the message's header, and callers had to refresh it with `update_header ()` after every change to the payload; a missed call sent a stale length that breaks the receiver's framing. `asc_pull_req` and `asc_pull_ack` also measured the length by serializing the payload into a scratch buffer, so each of them was serialized twice.\n\nThe length is now computed from the payload while the message is serialized:\n\n- `message::payload_size ()` is a new virtual that gives the number of bytes after the header. By default it is the length the header declares, and the four length-prefixed messages override it with a size computed from their fields. `to_bytes ()` reserves from it.\n- A protected `message::serialize_header (stream, payload_length)` writes a copy of the header with the length in its extensions, leaving the stored header untouched.\n- Each asc_pull payload struct gets `serialized_size ()`, which sums its field sizes (a block adds its type byte and `block::size`, a list adds its terminator) instead of serializing the payload to measure it. vote_relay already summed its sizes.\n- `update_header ()` is removed, along with its calls in the bootstrap server, the bootstrap queries and the tests.\n- `to_bytes ()` asserts in debug builds that the bytes written match `message_header::size + payload_size ()`, which covers every message type: for the others it catches a header left stale by a change to the message after it was built.\n\nThe wire format is unchanged. On an outgoing message of these four types `header.extensions` no longer holds the length, only the parsed header of a received one does; nothing reads it on the sending side apart from `to_bytes ()`, which now goes through `payload_size ()`.\n\nThe computed sizes are covered by the existing `deserialize_message.round_trip` and `deserialize_message.payload_length_mismatch` tests, which run every asc_pull and vote_relay variant through `deserialize_message`, and that rejects a declared length that does not match the bytes.\n\nLeft for a follow-up: `telemetry_ack` also carries its length in the header and still sets it in its constructor.\n",
+    "draft": false,
+    "pull_request": 5329,
+    "label": "pwojcikdev:serialize-payload-length",
+    "created_at": "2026-12-04T17:22:04Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-04T18:51:06Z",
+    "run_id": null
   },
   {
     "hash": "937c4341d518e478e68c953976109507364b3623",
@@ -54709,6 +54815,22 @@
     "docker_tag": "gr0v1ty/nano-node:dff30e98378675ef39147352c3a1d26684f9d84b",
     "build_started_at": "2026-04-07T11:32:08Z",
     "run_id": "24080531422"
+  },
+  {
+    "hash": "dff47ad5e8df46ed74a2d97ba7d817e8ba820aa0",
+    "type": "pull_request",
+    "title": "Ask the node for its sizes without holding a benchmark lock",
+    "author": "pwojcikdev",
+    "body": "The elections benchmark (`nano_node --benchmark_elections`) can hang. Its wait loop held `pending_confirmation` while it called `node->active.size ()`, which waits for the active elections lock. `active_elections` notifies `election_started` with that lock held and the benchmark's observer takes `block_timings`, while the `election_erased` observer holds `block_timings` and waits for `pending_confirmation`, which closes the cycle.\n\nChanges:\n- The wait loops of the four node benchmarks (elections, pipeline, cementing, block processing) copy their counts out of the benchmark's locked sets before they call into the node for the progress line.\n- The elections and pipeline benchmarks set up an iteration taking their locks in the same order as their observers, `pending_cementing` before `block_timings`.\n\nThe cementing and block processing benchmarks were not exposed, since their observers are notified without node locks. Their wait loops get the same shape so that none of the benchmarks calls into the node while holding one of its own locks.\n",
+    "draft": false,
+    "pull_request": 5327,
+    "label": "pwojcikdev:benchmark-lock-order",
+    "created_at": "2026-12-04T13:48:50Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-04T18:51:06Z",
+    "run_id": null
   },
   {
     "hash": "dff65640d3490ba14540530de96fb121c4676c29",
