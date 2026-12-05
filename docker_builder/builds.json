@@ -44205,6 +44205,22 @@
     "run_id": "8343709074"
   },
   {
+    "hash": "b28dc73bbd740ef313b8a544a6ac972dee20cadd",
+    "type": "pull_request",
+    "title": "Reject malformed block lists in asc_pull_ack",
+    "author": "pwojcikdev",
+    "body": "`asc_pull_ack::blocks_payload::deserialize` ended the block list at the first entry `deserialize_block` returned null for. That covers the `not_a_block` terminator, but also every entry that fails to parse: a block cut short, a type byte that names no block, or a list that stops without a terminator. Such a response parsed as a shorter list, while the frontiers, topo index and blocks random request parsers reject a list cut short.\n\nThe parser now reads each type byte itself, ends the list only at `not_a_block` and fails the response on a block that does not parse. Like the blocks random request parser, it reads one type byte past the last block it keeps, so a full response of `max_blocks` blocks still needs its terminator and blocks past the limit stay unread. Every node that sends `asc_pull_ack` has written the terminator since the message was introduced in #3975, so their responses parse as before.\n\n`asc_pull_ack_blocks_cut` and the block list case in `truncated`, which pinned the old behaviour, now expect rejection. New tests cover a response over the limit, a full response with and without its terminator, a terminator inside the list, and type bytes that name no block.\n",
+    "draft": false,
+    "pull_request": 5332,
+    "label": "pwojcikdev:asc-pull-ack-block-list",
+    "created_at": "2026-12-05T03:17:43Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-05T15:45:12Z",
+    "run_id": null
+  },
+  {
     "hash": "b2ab8cf4130a579a9bd8fa7008d1f4cae7f953a7",
     "type": "commit",
     "created_at": "2023-05-31T12:42:46Z",
