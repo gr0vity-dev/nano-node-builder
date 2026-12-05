@@ -50989,6 +50989,20 @@
     "landed_at": "2025-06-06T17:12:05Z"
   },
   {
+    "hash": "cfd5625096b4aed7935770ac29c912bcc5b5a5c6",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Write the payload length into the header when serializing (#5329)\n\n* Write the payload length into the header when serializing\n\nasc_pull and vote_relay messages declare their payload length in the\nheader extensions, which callers had to refresh with update_header ()\nafter every change to the payload. A missed call sent a stale length\nand broke the peer's framing.\n\nThe four messages now compute the length from their payload in\nserialize, so update_header () is gone. message::payload_size () gives\nthe size for the to_bytes () reserve, and asc_pull payloads sum their\nfield sizes instead of being serialized twice to measure them.\n\n* Assert that a serialized message has the size its header declares\n\nto_bytes () now checks in debug builds that the bytes written match\nmessage_header::size plus payload_size (). A receiver reads exactly as\nmany bytes as the header declares, so a mismatch breaks its framing.\nFor asc_pull and vote_relay this checks the summed payload sizes; for\nthe other messages it catches a header left stale by a change to the\nmessage after it was built.\n\n* Comment why asc_pull messages skip the end-of-stream check\n\nLike telemetry_ack and the vote relay messages, they declare their\npayload length in the header, so bytes left after their known fields\ncome from newer versions and are ignored.",
+    "pull_request": "5329",
+    "created_at": "2026-12-05T13:55:43Z",
+    "landed_at": "2026-12-05T13:55:43Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-05T14:03:49Z",
+    "run_id": null
+  },
+  {
     "hash": "cfdcb4f39c182b2fdea3a0f97a30d8314e8349b2",
     "type": "commit",
     "author": "pwojcikdev",
