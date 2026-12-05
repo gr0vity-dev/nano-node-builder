@@ -6528,6 +6528,22 @@
     "run_id": "20376781970"
   },
   {
+    "hash": "1ac01118bc461d4780612a36d45e586cd914fd99",
+    "type": "pull_request",
+    "title": "Give watch-only wallet entries their own key type and return error codes from moves and imports",
+    "author": "pwojcikdev",
+    "body": "Groundwork for the wallet changes that follow. Nothing changes in what the node does.\n\n- Watch-only entries get their own `key_type::watch`. Code that recognised a watch-only entry by its zero key now asks for the key type.\n- `wallet_store::move`, `wallet_store::import` and `wallet::move_accounts` return a `std::error_code` instead of a `nano::result<bool>` whose `true` meant failure. The code is the reason: a locked wallet, or why a source entry could not be read. `account_move` still answers `moved: 0` for an account the source cannot sign for.\n- Removes members nothing reads: the free accounts set and its rebuild and the unused `not_a_type` key type.\n\nTests: `wallet.watch_only_cannot_sign` checks the new key type, and the move and import tests check the returned error codes.\n",
+    "draft": false,
+    "pull_request": 5333,
+    "label": "pwojcikdev:wallet-store-key-types",
+    "created_at": "2026-12-05T03:35:27Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-05T14:39:09Z",
+    "run_id": null
+  },
+  {
     "hash": "1ac0e39af97684d8a994dcf9315ffa0894a5962c",
     "type": "pull_request",
     "title": "Vote generator rework",
@@ -9463,6 +9479,22 @@
     "docker_tag": "gr0v1ty/nano-node:264ce72637f508a42997bbfaa306fff9afe8ec6a",
     "build_started_at": "2024-05-05T13:56:12Z",
     "run_id": "8958763186"
+  },
+  {
+    "hash": "265a829cff04e5ea7386d91c9cb7efa34cca739d",
+    "type": "pull_request",
+    "title": "Make wallet work precaching configurable",
+    "author": "pwojcikdev",
+    "body": "Wallets precache work for an account's next block, after the account is added and after each of its blocks. Until now the only way to stop that was to disable work generation entirely, which also stops the work a wallet needs for the blocks it creates.\n\n- A new `[node.wallets]` config section: `work_precache = false` turns precaching off, and `work_precache_delay` replaces the fixed ten seconds (one second on the dev network) that a block must stay its account's frontier before work for the next block is generated. Zero generates it right away.\n- A new node flag, `--disable_work_precache`, turns precaching off for a single run whatever the config says.\n- A new environment variable, `NANO_WORK_PRECACHE`, sets the default of `work_precache` the way `NANO_IO_THREADS` sets the default of `io_threads`, so a value in the config file still wins. It takes `1`, `true` or `on` and `0`, `false` or `off`.\n\nWork for a block being created is still generated when it is needed.\n\nNew tests: `wallet.work_precache_disabled` and `wallet.work_precache_config`; the config default and round-trip tests cover the new section. The flag, the variable and the section still need entries in the docs.\n",
+    "draft": false,
+    "pull_request": 5335,
+    "label": "pwojcikdev:wallet-work-precache-config",
+    "created_at": "2026-12-05T03:35:33Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-05T14:39:09Z",
+    "run_id": null
   },
   {
     "hash": "2669027a6bad2d1fc9391d6ad601220996b2db3c",
@@ -31011,6 +31043,20 @@
     "docker_tag": "gr0v1ty/nano-node:7d172cfc3a9b72282eb96769df0c47a99ff46065",
     "build_started_at": "2024-05-05T09:08:08Z",
     "run_id": "8957122238"
+  },
+  {
+    "hash": "7d2d7fb95d7fbbf3773e54b7575d13ecc363b9ce",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Observe online representatives in elections and count only principal ones (#5321)\n\n* Keep every tallied vote within the online set\n\nAn election expired only when the active elections loop ticked it, so\nwith the request loop disabled or a tick running late it could still\ntally votes from representatives that had since dropped out of the\nonline set. Every path that can tally, a vote, a block or a vote\nbroadcast, now expires an overdue election first.\n\nThe representative of a vote that reaches an election is now marked\nonline by the election itself, before it tallies, instead of by the\nvote router, and a debug assert checks that every voter in a ballot\ncounts as online. The weight minimum for online representatives now\napplies only to votes that come too late for their election and to rep\ncrawler replies, the paths open to anyone.\n\n* Count only principal representatives as online\n\nA vote that arrives after its election ended and a reply to a rep\ncrawler query both mark their representative as online. Both accepted\nany representative above the vote weight minimum, while only the votes\nof principal representatives reach an election. The online weight sets\nthe quorum delta, so it should hold only weight an election can tally.\n\nBoth paths now require the principal status of the vote context, the\nsame one the vote router admits votes to elections by.\n\nTests pin each way into the online set for both kinds of\nrepresentative, and that a cached vote is not delivered once its\nrepresentative is no longer principal.\n\n* Read the clock for each election the loop ticks\n\nThe election loop took one timestamp for a whole batch, so an election\nprocessed late in the batch was judged, for expiry and pacing, by the\ntime the batch started. Each election is now ticked with the time it is\nprocessed.\n\nAlso test that an overdue election expires when a block is published\nto it, next to the existing case for a vote.",
+    "pull_request": "5321",
+    "created_at": "2026-12-05T14:05:43Z",
+    "landed_at": "2026-12-05T14:05:43Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-05T14:39:09Z",
+    "run_id": null
   },
   {
     "hash": "7d2fbd80268be15ef323eed82bd29838503cf50d",
@@ -62505,6 +62551,22 @@
     "docker_tag": "gr0v1ty/nano-node:fe15d9044dedc4fe1557f175b9d73d36194b9412",
     "build_started_at": "2024-06-23T16:25:46Z",
     "run_id": "9634873952"
+  },
+  {
+    "hash": "fe20722c3237bc3230a11156e31fa211c378b9a8",
+    "type": "pull_request",
+    "title": "Hash through nano::blake2b instead of the BLAKE2b C API",
+    "author": "pwojcikdev",
+    "body": "Block, vote and work hashing, account checksums, deterministic keys and endpoint hashes called the BLAKE2b C API directly: a raw `blake2b_state`, pointer and size pairs, the digest size passed at init and again at final, and integers hashed in host byte order through `&work`, a union (the vote timestamp) or a `reinterpret_cast` into a `uint64_t` (the work value and the account checksum). This adds a typed wrapper and moves all of these call sites to it.\n\n### `nano::blake2b<Size>`\n\n`nano/lib/blake2b.hpp`, header-only, over the vendored C implementation:\n\n- The digest size is a template parameter. BLAKE2b mixes the size into its initial state, so each size is its own hash function, and the size `final` writes can no longer disagree with the one the hash started with.\n- `update` takes bytes (`std::span<uint8_t const>`, so the `.bytes` of any number type passes as is), text without a terminator, or an unsigned integer together with an explicit `std::endian`. An integer without a byte order does not compile, a literal zero included.\n- `final ()` returns the digest as `std::array<uint8_t, Size>`, and `final<T> (std::endian)` reads it as an integer, a digest shorter than the integer filling its low bytes. Finishing a hash twice, or after a wipe, trips a `release_assert`.\n- `wipe ()` zeroes the state of a hash over secret input, which `deterministic_key` uses.\n\n`uint256_union` gains an explicit constructor from its 32 bytes, so a digest becomes a hash or a key as `nano::block_hash{ hasher.final () }`.\n\n### No digest changes\n\nEvery byte order the call sites now name is the order the old code produced on the little-endian platforms the node builds for: the work, the block work in `full_hash`, the vote timestamp and the endpoint port go in little-endian, and the deterministic key index big-endian, as it did through the `uint256_union` it was copied into. The work value and the account checksum are read back little-endian, as the casts did. The three copies of the account checksum in `numbers.cpp` became one private `public_key::checksum ()`.\n\n### Fuzzer builds\n\n`work_thresholds::value` was defined twice under `#ifndef NANO_FUZZER_TEST`, the fuzzer variant accepting any work. It now always computes the hash, so no node code behaves differently in a fuzzer build. `fuzz_messages`, the only fuzz target that meets a work check, parses with zero work thresholds instead, which lets every block it makes up past the parser's check. `nano::is_fuzzer_build ()` joins the other `is_*_build` predicates in `config.hpp` for code that needs the distinction later. `work_pool::loop` now computes its attempts through `work_thresholds::value` instead of its own copy of the hash.\n\n### Tests\n\n- Known-answer tests for the digests that had none: `vote.hash_known_answer`, `vote.full_hash_known_answer`, `block.full_hash_known_answer`, `work.value_known_answer` and `numbers.deterministic_key_known_answer`. They come first in the branch, before any call site changes, and their expected values were computed outside the node with Python's `hashlib.blake2b`. Their integer inputs have eight different bytes, so another byte order fails them. Block hashes, account encoding and the ed25519 hooks already had pinned values.\n- `blake2b.*` covers the wrapper: the example from RFC 7693, the digest size defining the function, updates concatenating, integer byte order both ways, integer digests including a 5-byte one, `wipe` zeroing the state, and an integer without a byte order being refused at compile time. `blake2b_DeathTest.*` covers finishing a hash twice and finishing it after a wipe.\n- `numbers.uint256_union_from_bytes` covers the new constructor.\n\n### Left as they are\n\n- The ed25519 hash hooks in `nano/crypto_lib/interface.cpp`, since ed25519-donna defines its hash context as `blake2b_state`, as well as argon2 and the OpenCL kernel.\n- The endpoint hash still prepends its random key instead of using BLAKE2b's keyed mode.\n\n\n",
+    "draft": false,
+    "pull_request": 5331,
+    "label": "pwojcikdev:blake2b-wrapper",
+    "created_at": "2026-12-05T02:53:37Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-05T14:39:09Z",
+    "run_id": null
   },
   {
     "hash": "fe2527abe0b9e3e8b20a7bbe1f38520b4bcabffb",
