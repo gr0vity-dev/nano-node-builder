@@ -16208,6 +16208,22 @@
     "landed_at": "2023-03-07T20:45:45Z"
   },
   {
+    "hash": "4286f311547939fda2140fea75429356d2770687",
+    "type": "pull_request",
+    "title": "Hash through nano::blake2b instead of the BLAKE2b C API",
+    "author": "pwojcikdev",
+    "body": "Block, vote and work hashing, account checksums, deterministic keys and endpoint hashes called the BLAKE2b C API directly: a raw `blake2b_state`, pointer and size pairs, the digest size passed at init and again at final, and integers hashed in host byte order through `&work`, a union (the vote timestamp) or a `reinterpret_cast` into a `uint64_t` (the work value and the account checksum). This adds a typed wrapper and moves all of these call sites to it.\n\n### `nano::blake2b<Size>`\n\n`nano/lib/blake2b.hpp`, header-only, over the vendored C implementation:\n\n- The digest size is a template parameter. BLAKE2b mixes the size into its initial state, so each size is its own hash function, and the size `final` writes can no longer disagree with the one the hash started with.\n- `update` takes bytes (`std::span<uint8_t const>`, so the `.bytes` of any number type passes as is), text without a terminator, or an unsigned integer together with an explicit `std::endian`. A bare integer does not compile.\n- `final ()` returns the digest as `std::array<uint8_t, Size>`, and `final<T> (std::endian)` reads it as an integer, a digest shorter than the integer filling its low bytes. Finishing a hash twice trips a `release_assert`.\n- `wipe ()` zeroes the state of a hash over secret input, which `deterministic_key` uses.\n\n`uint256_union` gains an explicit constructor from its 32 bytes, so a digest becomes a hash or a key as `nano::block_hash{ hasher.final () }`.\n\n### No digest changes\n\nEvery byte order the call sites now name is the order the old code produced on the little-endian platforms the node builds for: the work, the block work in `full_hash`, the vote timestamp and the endpoint port go in little-endian, and the deterministic key index big-endian, as it did through the `uint256_union` it was copied into. The work value and the account checksum are read back little-endian, as the casts did. The three copies of the account checksum in `numbers.cpp` became one private `public_key::checksum ()`.\n\n### Fuzzer builds\n\n`work_thresholds::value` was defined twice under `#ifndef NANO_FUZZER_TEST`. It is now one definition that returns early under `if constexpr (nano::is_fuzzer_build ())`, a new predicate next to the other `is_*_build` ones in `config.hpp`, so both paths compile in every build. `work_pool::loop` now computes its attempts through `work_thresholds::value` instead of its own copy of the hash, so a fuzzer build, which accepts any work, takes the first attempt.\n\n### Tests\n\n- Known-answer tests for the digests that had none: `vote.hash_known_answer`, `vote.full_hash_known_answer`, `block.full_hash_known_answer`, `work.value_known_answer` and `numbers.deterministic_key_known_answer`. They come first in the branch, before any call site changes, and their expected values were computed outside the node with Python's `hashlib.blake2b`. Their integer inputs have eight different bytes, so another byte order fails them. Block hashes, account encoding and the ed25519 hooks already had pinned values.\n- `blake2b.*` covers the wrapper: the example from RFC 7693, the digest size defining the function, updates concatenating, integer byte order both ways, integer digests including a 5-byte one, and `wipe` zeroing the state.\n- `numbers.uint256_union_from_bytes` covers the new constructor.\n\n### Left as they are\n\n- The ed25519 hash hooks in `nano/crypto_lib/interface.cpp`, since ed25519-donna defines its hash context as `blake2b_state`, as well as argon2 and the OpenCL kernel.\n- The endpoint hash still prepends its random key instead of using BLAKE2b's keyed mode.\n\n",
+    "draft": false,
+    "pull_request": 5331,
+    "label": "pwojcikdev:blake2b-wrapper",
+    "created_at": "2026-12-05T02:53:37Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-05T09:28:11Z",
+    "run_id": null
+  },
+  {
     "hash": "428a86617ec57bac1fff81b977dbcb273a21bfed",
     "type": "pull_request",
     "title": "Remove unnecessary stacktrace call",
@@ -22680,6 +22696,22 @@
     "run_id": "39029932109"
   },
   {
+    "hash": "5c684603438f6aedebc4839f3d4038f9aee6e6d8",
+    "type": "pull_request",
+    "title": "Give watch-only wallet entries their own key type and return error codes from moves and imports",
+    "author": "pwojcikdev",
+    "body": "Groundwork for the wallet changes that follow. Nothing changes in what the node does.\n\n- Watch-only entries get their own `key_type::watch`. Code that recognised a watch-only entry by its zero key now asks for the key type.\n- `wallet_store::move`, `wallet_store::import` and `wallet::move_accounts` return a `std::error_code` instead of a `nano::result<bool>` whose `true` meant failure. The code is the reason: a locked wallet, or why a source entry could not be read. `account_move` still answers `moved: 0` for an account the source cannot sign for.\n- Removes members nothing reads: the free accounts set and its rebuild, the superseded wallet version constants and the unused `not_a_type` key type.\n\nTests: `wallet.watch_only_cannot_sign` checks the new key type, and the move and import tests check the returned error codes.\n",
+    "draft": false,
+    "pull_request": 5333,
+    "label": "pwojcikdev:wallet-store-key-types",
+    "created_at": "2026-12-05T03:35:27Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-05T09:28:11Z",
+    "run_id": null
+  },
+  {
     "hash": "5c6c9a9fd9a5a8f8e09479396f9e33dd6bd9870f",
     "type": "pull_request",
     "title": "Preserve wallet signing keys across moves, imports and watch-only additions",
@@ -28283,6 +28315,22 @@
     "run_id": "12230961226"
   },
   {
+    "hash": "71f74c8508fbdeaa0f1b5543a8b9ba61c819f08c",
+    "type": "pull_request",
+    "title": "Reject malformed block lists in asc_pull_ack",
+    "author": "pwojcikdev",
+    "body": "`asc_pull_ack::blocks_payload::deserialize` ended the block list at the first entry `deserialize_block` returned null for. That covers the `not_a_block` terminator, but also every entry that fails to parse: a block cut short, a type byte that names no block, or a list that stops without a terminator. Such a response parsed as a shorter list, while the frontiers, topo index and blocks random request parsers reject a list cut short.\n\nThe parser now reads each type byte itself, ends the list only at `not_a_block` and fails the response on a block that does not parse. Like the blocks random request parser, it reads one type byte past the last block it keeps, so a full response of `max_blocks` blocks still needs its terminator and blocks past the limit stay unread. Every node that sends `asc_pull_ack` has written the terminator since the message was introduced in #3975, so their responses parse as before.\n\n`asc_pull_ack_blocks_cut` and the block list case in `truncated`, which pinned the old behaviour, now expect rejection. New tests cover a response over the limit, a full response with and without its terminator, a terminator inside the list, and type bytes that name no block.\n",
+    "draft": false,
+    "pull_request": 5332,
+    "label": "pwojcikdev:asc-pull-ack-block-list",
+    "created_at": "2026-12-05T03:17:43Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-05T09:28:11Z",
+    "run_id": null
+  },
+  {
     "hash": "71f958a5ad93fdc60acfedc59505b34a3e3ab738",
     "type": "commit",
     "author": "pwojcikdev",
@@ -28716,6 +28764,22 @@
     "docker_tag": "gr0v1ty/nano-node:73c793dfbdf016f3b5cd173f4303823ac05c62ef",
     "build_started_at": "2026-01-24T22:46:59Z",
     "run_id": "21322843397"
+  },
+  {
+    "hash": "73ca67748716698654232dd7331807afe9bd0edf",
+    "type": "pull_request",
+    "title": "Hold background scans, pruning and the bootstrap server to a share of wall time",
+    "author": "pwojcikdev",
+    "body": "Background work was limited by items per second alone: the backlog scan by accounts, the bounded backlog's index refresh by blocks, the bootstrap server by requests, and pruning not at all within a pass. An item count says little about the load. An account with unconfirmed blocks is activated inline, which reads its chain from the ledger; a bootstrap request can ask for a page of old blocks that are rarely in memory; a pruning batch deletes blocks under the ledger writer. The same rate can mean almost no work, or a disk kept busy while block processing and cementing wait for it.\n\nThese components now also have a duty limit, the share of wall time their batches may take. A batch that takes long is followed by a rest in proportion to its length, so a cheap batch is not held back and an expensive one leaves the machine alone afterwards. At 10%, a batch of 500 ms is followed by 4.5 s of rest.\n\n## How it works\n\n`nano::duty_limiter` is a token bucket over time, where a token is a nanosecond of work. A batch's duration is charged once it ends, with the new `token_bucket::force_consume`, which may leave the balance negative. Since what a batch costs is only known after it ran, a batch may start on any positive balance, and the debt it leaves holds back the next one. The bucket holds one second's allowance, so idle time banks at most that much.\n\n`nano::background_pacer` puts a rate limit and a duty limit behind one interface. `enter` waits on the caller's lock and condition variable until both allow a batch, ending early once the caller's stop predicate holds, and returns a `nano::pacer_ticket`. The ticket names the limits that held the batch back, and its `leave` charges the batch its time and the items it processed; `enter` only checks that the asked-for items are available. A ticket dropped without leaving charges its batch in its destructor, so a batch is never free.\n\n- **Backlog scan:** each batch is timed including the observers that activate the accounts it found, which is where most of its ledger reads happen. It still counts a full batch against the rate limit however few accounts it found, so passes over a small ledger stay apart.\n- **Bounded backlog:** the thread that re-checks tracked blocks against the ledger is paced the same way. A stop request during its wait now ends the refresh instead of running one more batch.\n- **Pruning:** a pass is split into batches so the pruning thread can rest between them. `ledger_pruning` itself is not paced, so pruning from the command line runs at full speed as before.\n- **Bootstrap server:** each thread has its own pacer with both limits in full, so the rate and duty limits apply per thread and the server's totals grow with its thread count. A batch pays for the requests it served, so one that finds every channel full costs nothing.\n\n## Configuration\n\n| Key | Default | |\n|---|---|---|\n| `node.backlog_scan.duty_limit` | 10 | New |\n| `node.bounded_backlog.scan_duty_limit` | 10 | New |\n| `node.bounded_backlog.scan_rate_limit` | 100 | Renamed from `scan_rate`, raised from 64 |\n| `node.experimental.pruning_duty_limit` | 30 | New |\n| `node.bootstrap_server.duty_limit` | 50 | New, per thread |\n| `node.bootstrap_server.rate_limit` | 500 | Renamed from `limiter`, now per thread |\n\nDuty limits are in percent, and 0 disables one. The two renamed keys are no longer read under their old names: a config that still sets `scan_rate` or `limiter` loads, but runs at the default rate until the key is renamed there too.\n\n## Observability\n\n- Stats `rate_limited` and `duty_limited` count the batches each limit held back, under `backlog_scan` and `bounded_backlog`. Pruning counts `duty_limited`, and the bootstrap server counts `duty_limited` next to its existing `cooldown`, which still counts rate waits.\n- Sample `backlog_scan_batch_duration` records how long backlog scan batches take.\n- Every pacer shows in container info, with `rate` as the whole items available now and `duty` as the percent of its duty allowance left, 0 while it rests. The bootstrap server lists one pacer per thread under `pacers`.\n\n## Tests\n\n- New suites `duty_limiter` and `background_pacer`, deterministic with injected time, cover the rest that follows a slow batch, the steady share, overlapping batches, dropped and moved tickets, and waiting and stopping in `enter`.\n- `token_bucket.force_consume_*` covers the unconditional charge.\n- `backlog.duty_limit` and `bootstrap_server.serve_duty_limit` run a slow observer and check that the next batch waits for the debt it left. `backlog.rate_limit_full_batches` checks that a pass over a one-account ledger still counts as a full batch.\n- The config tests cover every new and renamed key.\n\n## Not covered\n\n- The defaults are not measured against a real ledger, in particular their effect on initial bootstrap and on a first pruning pass over a full ledger, which now rests about twice as long as it works.\n- No test pins the duty wiring of pruning or of the bounded backlog's refresh, since neither has a seam to make a batch slow.\n- The wallet's receivable scan and the topology repair sweep are further candidates for the pacer.\n",
+    "draft": false,
+    "pull_request": 5320,
+    "label": "pwojcikdev:background-work-pacing",
+    "created_at": "2026-12-02T15:50:26Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-05T09:28:11Z",
+    "run_id": null
   },
   {
     "hash": "73d08dcb50bf72137975aa291d59cc425659b627",
@@ -33027,6 +33091,22 @@
     "run_id": "8239431790"
   },
   {
+    "hash": "851b24a7c61e52a196af484291e4869b577026dd",
+    "type": "pull_request",
+    "title": "Observe online representatives in elections and count only principal ones",
+    "author": "pwojcikdev",
+    "body": "An election tallies every vote it holds, and the quorum delta derives from the weight of the representatives that are online. #5317 tied the time a representative stays online to the election lifetime. This change makes the two sets match from both sides: every representative with a vote in a ballot is online, and only a representative whose votes can reach an election is online.\n\n**Every tallied vote is within the online set**\n\n- An election marks the representative of each vote that reaches it as online, in `election::vote`, before it tallies. The node did this from the vote router's `vote_matched` event; the event stays, its subscription in `node.cpp` is removed.\n- An election that outlived its time to live expires before it tallies again. Expiry ran only from `election::tick`, so it depended on the election loop. Now `vote`, `publish` and the vote broadcast check it first, and `tick` cleans up an election that has already expired.\n- The election loop reads the clock for each election it ticks. It took one timestamp for a whole batch, so an election processed late in the batch was judged by the time the batch started.\n- A debug assert in the quorum evaluation checks that every voter of the ballot is in the online set, using the new `online_reps::contains`.\n\n**Only principal representatives are online**\n\n- A vote that arrives after its election ended and a reply to a rep crawler query also mark their representative as online. Both now require the principal status carried by the vote context, the same one the vote router admits votes to elections by. Before, any representative above `representative_vote_weight_minimum` qualified.\n- `online_reps::observe` no longer checks the weight itself, since both of its callers decide before calling it.\n\nOn a running node, representatives at or below the principal weight stop counting towards the online weight, so `online_stake_total` and `representatives_online` no longer include them, and the trended weight follows as the stored samples age out. A mainnet node sampled for this change showed 7 of 64 online representatives below the principal weight, holding under 0.1% of the online weight. On the dev network every representative counts as principal, so nothing is excluded there.\n\nTests:\n\n- `election.overdue_expires_on_vote` and `election.overdue_expires_on_publish`: an overdue election expires on a vote instead of tallying it and on a published block instead of admitting it, while an election within its time to live confirms on the same vote and admits the same block.\n- `online_reps.vote_observed_per_election` (was `vote_observed_once`): each election that records a vote observes its representative.\n- `online_reps.late_vote_non_principal` and `online_reps.rep_crawler_non_principal`: a late vote and a crawler reply make a principal representative online and leave one holding exactly the principal minimum offline.\n- `vote_router.non_principal_vote_never_reaches_election` now sends the vote through the vote processor and also checks that the vote is not cached and its representative stays offline.\n- `vote_cache_processor.former_principal_vote_not_delivered`: a cached vote is not delivered to its election once its representative is no longer principal.\n\nNot in this change: the rep crawler, the vote rebroadcaster and the wallet still apply their own weight thresholds.\n",
+    "draft": false,
+    "pull_request": 5321,
+    "label": "pwojcikdev:online-set-principal-reps",
+    "created_at": "2026-12-02T19:34:57Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-05T09:28:11Z",
+    "run_id": null
+  },
+  {
     "hash": "852347e723c15988bf8d3b473677e9661306089e",
     "type": "pull_request",
     "title": "Fair queuing for block processor",
@@ -37067,6 +37147,22 @@
     "build_started_at": "2024-05-04T09:36:39Z",
     "run_id": "8950137763",
     "landed_at": "2024-05-04T09:33:26Z"
+  },
+  {
+    "hash": "958dc6cc2088af277585c1fdb3da1fd16d85f5da",
+    "type": "pull_request",
+    "title": "Write the payload length into the header when serializing",
+    "author": "pwojcikdev",
+    "body": "asc_pull and vote_relay messages declare their payload length in the header extensions. Until now the length was stored in the message's header, and callers had to refresh it with `update_header ()` after every change to the payload; a missed call sent a stale length that breaks the receiver's framing. `asc_pull_req` and `asc_pull_ack` also measured the length by serializing the payload into a scratch buffer, so each of them was serialized twice.\n\nThe length is now computed from the payload while the message is serialized:\n\n- `message::payload_size ()` is a new virtual that gives the number of bytes after the header. By default it is the length the header declares, and the four length-prefixed messages override it with a size computed from their fields. `to_bytes ()` reserves from it.\n- A protected `message::serialize_header (stream, payload_length)` writes a copy of the header with the length in its extensions, leaving the stored header untouched.\n- Each asc_pull payload struct gets `serialized_size ()`, which sums its field sizes (a block adds its type byte and `block::size`, a list adds its terminator) instead of serializing the payload to measure it. vote_relay already summed its sizes.\n- `update_header ()` is removed, along with its calls in the bootstrap server, the bootstrap queries and the tests.\n- `to_bytes ()` asserts in debug builds that the bytes written match `message_header::size + payload_size ()`, which covers every message type: for the others it catches a header left stale by a change to the message after it was built.\n\nThe wire format is unchanged. On an outgoing message of these four types `header.extensions` no longer holds the length, only the parsed header of a received one does; nothing reads it on the sending side apart from `to_bytes ()`, which now goes through `payload_size ()`.\n\nThe computed sizes are covered by the existing `deserialize_message.round_trip` and `deserialize_message.payload_length_mismatch` tests, which run every asc_pull and vote_relay variant through `deserialize_message`, and that rejects a declared length that does not match the bytes.\n\nLeft for a follow-up: `telemetry_ack` also carries its length in the header and still sets it in its constructor.\n",
+    "draft": false,
+    "pull_request": 5329,
+    "label": "pwojcikdev:serialize-payload-length",
+    "created_at": "2026-12-04T17:22:04Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-05T09:28:11Z",
+    "run_id": null
   },
   {
     "hash": "959169ce93da280b57abc714a3b56db0d534c8b1",
@@ -41771,6 +41867,22 @@
     "build_started_at": "2024-04-17T07:51:58Z",
     "run_id": "8718752569",
     "landed_at": "2024-01-31T23:02:49Z"
+  },
+  {
+    "hash": "a852a9bc1978acb979d6e0b780768aea632e2501",
+    "type": "pull_request",
+    "title": "Make wallet work precaching configurable",
+    "author": "pwojcikdev",
+    "body": "Wallets precache work for an account's next block, after the account is added and after each of its blocks. Until now the only way to stop that was to disable work generation entirely, which also stops the work a wallet needs for the blocks it creates.\n\n- A new `[node.wallets]` config section: `work_precache = false` turns precaching off, and `work_precache_delay` replaces the fixed ten seconds (one second on the dev network) that a block must stay its account's frontier before work for the next block is generated. Zero generates it right away.\n- A new node flag, `--disable_work_precache`, turns precaching off for a single run whatever the config says.\n\nWork for a block being created is still generated when it is needed.\n\nNew tests: `wallet.work_precache_disabled` and `wallet.work_precache_config`; the config default and round-trip tests cover the new section. The flag and the section still need entries in the docs.\n",
+    "draft": false,
+    "pull_request": 5335,
+    "label": "pwojcikdev:wallet-work-precache-config",
+    "created_at": "2026-12-05T03:35:33Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-05T09:28:11Z",
+    "run_id": null
   },
   {
     "hash": "a85dd4ad497bac434be3260978bff222df8a57b1",
@@ -58777,6 +58889,22 @@
     "docker_tag": "gr0v1ty/nano-node:efa72aaab4d9ad6adfd247bfdacae401bf1859df",
     "build_started_at": "2024-06-26T09:50:00Z",
     "run_id": "9677456766"
+  },
+  {
+    "hash": "efb05e2888f8fd84065986ffb2006e7f9d3eb499",
+    "type": "pull_request",
+    "title": "Warn when unusable wallet key data is replaced",
+    "author": "pwojcikdev",
+    "body": "When a move, an import, seed restore or account creation replaces a wallet entry whose stored key data does not yield the account's key, the wallet store now logs a warning naming the account. Replacing a missing or watch-only entry stays silent. The store receives the wallet's logger for it.\n\nThe restore, move, import and account creation tests already replace unusable entries and run the warning; the wallet store tests now pass a logger.\n",
+    "draft": false,
+    "pull_request": 5334,
+    "label": "pwojcikdev:wallet-unusable-key-warning",
+    "created_at": "2026-12-05T03:35:30Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-05T09:28:11Z",
+    "run_id": null
   },
   {
     "hash": "efb52631a0441fd587acf3dd8b88d2e53127ec4b",
