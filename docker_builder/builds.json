@@ -2378,6 +2378,22 @@
     "run_id": "9205477756"
   },
   {
+    "hash": "0b2b34e17a42430fbf67d677a300065d4b8d7b25",
+    "type": "pull_request",
+    "title": "Hold background scans, pruning and the bootstrap server to a share of wall time",
+    "author": "pwojcikdev",
+    "body": "Background work was limited by items per second alone: the backlog scan by accounts, the bounded backlog's index refresh by blocks, the bootstrap server by requests, and pruning not at all within a pass. An item count says little about the load. An account with unconfirmed blocks is activated inline, which reads its chain from the ledger; a bootstrap request can ask for a page of old blocks that are rarely in memory; a pruning batch deletes blocks under the ledger writer. The same rate can mean almost no work, or a disk kept busy while block processing and cementing wait for it.\n\nThese components now also have a duty limit, the share of wall time their batches may take. A batch that takes long is followed by a rest in proportion to its length, so a cheap batch is not held back and an expensive one leaves the machine alone afterwards. At 10%, a batch of 500 ms is followed by 4.5 s of rest.\n\n## How it works\n\n`nano::duty_limiter` is a token bucket over time, where a token is a nanosecond of work. A batch's duration is charged once it ends, with the new `token_bucket::force_consume`, which may leave the balance negative. The charge applies as of when the batch started, so what it earned while it ran counts in full and the share holds for a batch of any length. Since what a batch costs is only known after it ran, a batch may start on any positive balance, and the debt it leaves holds back the next one. The bucket holds one second's allowance, so idle time banks at most that much.\n\n`nano::background_pacer` puts a rate limit and a duty limit behind one interface. `enter` waits on the caller's lock and condition variable until both allow a batch, ending early once the caller's stop predicate holds, and returns a `nano::pacer_ticket`. The ticket names the limits that held the batch back, and its `leave` charges the batch its time and the items it processed, both as of when it entered; `enter` only checks that the asked-for items are available. A ticket dropped without leaving charges its batch in its destructor, so a batch is never free.\n\n- **Backlog scan:** each batch is timed including the observers that activate the accounts it found, which is where most of its ledger reads happen. It still counts a full batch against the rate limit however few accounts it found, so passes over a small ledger stay apart.\n- **Bounded backlog:** the thread that re-checks tracked blocks against the ledger is paced the same way. A stop request during its wait now ends the refresh instead of running one more batch.\n- **Pruning:** a pass is split into batches so the pruning thread can rest between them. `ledger_pruning` itself is not paced, so pruning from the command line runs at full speed as before.\n- **Bootstrap server:** each thread has its own pacer with both limits in full, so the rate and duty limits apply per thread and the server's totals grow with its thread count. A batch pays for the requests it served, so one that finds every channel full costs nothing. A new request wakes every thread, since only some may have the budget for it, and a batch holds no more requests than its thread's pacer let in.\n\n## Configuration\n\n| Key | Default | |\n|---|---|---|\n| `node.backlog_scan.duty_limit` | 10 | New |\n| `node.bounded_backlog.scan_duty_limit` | 10 | New |\n| `node.bounded_backlog.scan_rate_limit` | 100 | Renamed from `scan_rate`, raised from 64 |\n| `node.experimental.pruning_duty_limit` | 30 | New |\n| `node.bootstrap_server.duty_limit` | 50 | New, per thread |\n| `node.bootstrap_server.rate_limit` | 500 | Renamed from `limiter`, now per thread |\n\nDuty limits are in percent, and 0 disables one. The two renamed keys are no longer read under their old names: a config that still sets `scan_rate` or `limiter` loads, but runs at the default rate until the key is renamed there too.\n\n## Observability\n\n- Stats `rate_limited` and `duty_limited` count the batches each limit held back, under `backlog_scan` and `bounded_backlog`. Pruning counts `duty_limited`, and the bootstrap server counts `duty_limited` next to its existing `cooldown`, which still counts rate waits.\n- Sample `backlog_scan_batch_duration` records how long backlog scan batches take.\n- Every pacer shows in container info, with `rate` as the whole items available now and `duty` as the percent of its duty allowance left, 0 while it rests. The bootstrap server lists one pacer per thread under `pacers`.\n\n## Tests\n\n- New suites `duty_limiter` and `background_pacer`, deterministic with injected time, cover the rest that follows a slow batch, the steady share for short and for multi-second batches, the items that refill while a batch runs, overlapping batches, dropped and moved tickets, and waiting and stopping in `enter`.\n- `token_bucket.force_consume_*` covers the unconditional charge.\n- `backlog.duty_limit` and `bootstrap_server.serve_duty_limit` run a slow observer and check that the next batch waits for the debt it left. `backlog.rate_limit_full_batches` checks that a pass over a one-account ledger still counts as a full batch.\n- `bootstrap_server.serve_budget_covers_batch` checks that requests arriving while a thread waits for its pacer are not served on the budget it waited for, and `bootstrap_server.serve_wakes_thread_with_budget` that a request reaches an idle thread while another one is in debt. `bootstrap_server.serve_batch_not_starved` starts its competing stream before the batch arrives.\n- The config tests cover every new and renamed key.\n\n## Not covered\n\n- The defaults are not measured against a real ledger, in particular their effect on initial bootstrap and on a first pruning pass over a full ledger, which now rests about twice as long as it works.\n- No test pins the duty wiring of pruning or of the bounded backlog's refresh, since neither has a seam to make a batch slow.\n- The wallet's receivable scan and the topology repair sweep are further candidates for the pacer.\n\n",
+    "draft": false,
+    "pull_request": 5320,
+    "label": "pwojcikdev:background-work-pacing",
+    "created_at": "2026-12-02T15:50:26Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-06T16:35:09Z",
+    "run_id": null
+  },
+  {
     "hash": "0b2dcf1ab118cd6e2d5e9b2f73cda4166c70f3ed",
     "type": "commit",
     "author": "pwojcikdev",
@@ -25181,6 +25197,22 @@
     "landed_at": "2024-03-05T12:02:17Z"
   },
   {
+    "hash": "65e2280f7499e456c9bda45b42d31b5ee0f7460a",
+    "type": "pull_request",
+    "title": "Apply environment overrides between the config file and the command line",
+    "author": "pwojcikdev",
+    "body": "Environment variables that mirror a config key now follow one order: `--config` overrides, then the environment, then the config file, then the built-in default. Before this, `NANO_IO_THREADS` and `NANO_BACKEND` only supplied defaults, so a config file silently beat them, while `NANO_LOG` and `NANO_LOG_LEVELS` were applied after loading and beat `--config` too. Each of them printed \"overridden by …\" as soon as it was read, before the file and the command line were applied, so the message could claim an override that never took effect.\n\n## How it works\n\n`read_config_file` takes a list of environment overrides and applies them to the parsed document between the file and the `--config` entries. Each one goes through the same override parser as `--config`, with its key parts and value quoted, so deserialization checks environment values exactly like file values. An invalid `NANO_BACKEND` is now a config error instead of a silent fallback to LMDB.\n\nOnce the config deserializes, the loader prints one line per environment override, so nothing is reported that a later layer or a validation failure can still undo:\n\n```\nUsing NANO_IO_THREADS environment variable for node.io_threads: 8, instead of 4 from config-node.toml\nIgnoring NANO_BACKEND environment variable for node.database_backend, a command line override sets it\n```\n\nWhen deserialization fails, no environment value is reported as used, and the error names the environment overrides in effect, since the rejected value may be one of theirs rather than the file's:\n\n```\nconfig-log.toml: Invalid log level: garbage. Must be one of: trace, debug, info, warn, error, critical, off (environment overrides in effect: NANO_LOG for log.default_level)\n```\n\nThe bindings live with their config types: `daemon_config::env_overrides` maps `NANO_IO_THREADS` to `node.io_threads` and `NANO_BACKEND` to `node.database_backend`, and `log_config::env_overrides` maps `NANO_LOG` to `log.default_level` and `NANO_LOG_LEVELS` to `log.levels.<logger>`. Each `NANO_LOG_LEVELS` entry is parsed when the variable is read, and an invalid one is skipped with a warning as before, because deserialization skips such an entry without failing, so it would still be reported as used. `--update_config` keeps reading the file alone.\n\n## What stays as it was\n\n- `NANO_BACKEND` still seeds the default backend of node configs built in code, because the tests rely on it. It no longer prints there; the test executables print the backend they run on instead.\n- `NANO_DEFAULT_PEER` stays a default for `preconfigured_peers`. Its help text claimed the value is added to the list; it now says it replaces the network's default peering host.\n- `NANO_TEST_*_PORT` set the test network's default ports, and their messages now say that instead of claiming an override.\n- `NANO_HARDWARE_CONCURRENCY`, `NANO_APP_PATH` (now documented as having no effect under `--data_path`), `NANO_TRACE_FORMAT` and the variables without a config key are unchanged.\n\n## Behaviour changes\n\n- `NANO_LOG` and `NANO_LOG_LEVELS` now yield to `--config log.*` entries.\n- `--initialize`, `--migrate_database_lmdb_to_rocksdb`, `--upgrade_database` and the commands that populate or drop the topology and extended ledger indices now apply `--config` to their log config too, as the daemon does; before, a `log.*` override was ignored there.\n- An invalid `NANO_LOG` level is a log config error, so the log config falls back to its defaults, as it does for an invalid value in the file.\n- An invalid `NANO_IO_THREADS` or `NANO_BACKEND` stops the node with a config error.\n\n## Tests\n\nNew `config_file` tests cover the environment layer with and without a file, `--config` taking precedence over it, a key given twice, values holding quotes and control characters, deserialization of environment values, reading the bound variables, and the report: printed for a config that deserializes, absent for one that does not, whose error names the overrides in effect. `toml_config.daemon_read_config` now reads its file section into a fresh config: a failed read leaves its values behind, and with `NANO_BACKEND` set the node table is always present, so validation saw the stale value. Its invalid-value check now matches the start of the message, since the environment overrides in effect follow it.\n\n",
+    "draft": false,
+    "pull_request": 5337,
+    "label": "pwojcikdev:env-config-precedence",
+    "created_at": "2026-12-05T23:45:16Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-06T16:35:09Z",
+    "run_id": null
+  },
+  {
     "hash": "65fcae27ff2c7a70215a7b9711d6514322ed4230",
     "type": "commit",
     "author": "pwojcikdev",
@@ -35092,6 +35124,20 @@
     "run_id": "8008248118"
   },
   {
+    "hash": "8d0e822372a4357fb2daa9f03df87a6d06d907ae",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Classify votes in a component of their own (#5338)\n\n* Classify votes in a component of their own\n\nLooking up a vote's context, the representative's weight, tier and\nprincipal status, depended on nothing in the vote processor, yet the\nvote cache processor and the node's test entry point called into the\nprocessor for it.\n\nA vote classifier now establishes the context from the ledger, the\nonline stake and the node flags, and the vote processor, the vote cache\nprocessor and the node share it. The vote processor drops its ledger,\nflags, online reps and unused rep crawler dependencies, and the context\ntests move to a suite of their own.\n\n* Let the router classify votes that arrive without a context\n\nThe router takes a vote with its source and classifies it before\nrouting, so the vote cache processor, the node's test entry point and\nthe benchmarks route a vote with one call. The vote processor still\nclassifies a vote before queueing it by tier and hands the context to\nthe router as before.\n\n* Route test votes through the router directly\n\nThe node's route_vote only forwarded to the router once the router\ncould classify a vote itself. Tests call vote_router.vote instead, whose\nsource now defaults to live like the vote processor's.",
+    "pull_request": "5338",
+    "created_at": "2026-12-06T12:20:06Z",
+    "landed_at": "2026-12-06T12:20:06Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-06T16:35:09Z",
+    "run_id": null
+  },
+  {
     "hash": "8d2d4354a046413c17ce30fb2a5055e5690ffc90",
     "type": "commit",
     "author": "pwojcikdev",
@@ -42972,6 +43018,20 @@
     "docker_tag": "gr0v1ty/nano-node:ac28577b73330bbb6afa308091353bff3c250018",
     "build_started_at": "2026-11-13T17:28:51Z",
     "run_id": "43478652742"
+  },
+  {
+    "hash": "ac33db74e2922974cdf3d84740ad455f959559f3",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Observe a voting representative once per vote, from the vote router (#5336)\n\nAn election marked the representative of every vote it was about to\nrecord as online. A vote for n hashes with live elections therefore\ntook the online weight lock n times and moved the same entry n times,\neach time under an election mutex, although only the first call can\nchange anything.\n\nThe node observes the representative from the vote router's\nvote_matched event again: once per vote and before the vote reaches any\nelection, so the quorum delta already covers the voter when the first\nelection tallies. The event had been left without a subscriber.\n\nAn election no longer observes its voters. Its debug check that every\nvoter of the ballot counts as online stays and now holds the caller to\nit, which in the node is only the vote router. Tests that vote on an\nelection directly mark the representative online first.",
+    "pull_request": "5336",
+    "created_at": "2026-12-06T15:52:07Z",
+    "landed_at": "2026-12-06T15:52:07Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-06T16:35:09Z",
+    "run_id": null
   },
   {
     "hash": "ac4c77370f813a33e7a22223d34153955d8a1092",
