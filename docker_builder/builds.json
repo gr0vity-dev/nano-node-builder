@@ -8373,6 +8373,22 @@
     "run_id": "17466106100"
   },
   {
+    "hash": "210745131f6bafa13475c235c36144d9a511a7ca",
+    "type": "pull_request",
+    "title": "Classify votes in a component of their own",
+    "author": "pwojcikdev",
+    "body": "A vote's context, its representative's weight, tier and principal status, was looked up by `vote_processor::context`, although that lookup reads nothing of the processor's: only the ledger weight, the trended online stake and the `all_reps_principal` flag. The vote cache processor depended on the vote processor for that one call, and `node::route_vote` reached into the processor to build a context before calling the router.\n\n- `nano::vote_classifier` is a new component without state of its own, holding the ledger, `online_reps` and the node flags. `classify (vote, source, channel)` returns the vote's `vote_context`, with tier and principal status judged against one reading of the online stake as before.\n- The vote processor classifies a vote through it before queueing the vote by tier, and drops its ledger, node flags, online reps and rep crawler dependencies (the last one was unused).\n- `vote_router::vote (vote, source, filter)` classifies a vote that arrives without a context, then routes it like a vote with one. The vote cache processor routes cached votes through it and no longer depends on the vote processor. The source defaults to live, as in `vote_processor::vote`.\n- `node::route_vote` is removed. Tests that routed votes through it call `node.vote_router.vote`.\n\nNothing changes in how votes are classified or routed.\n\nTests:\n\n- The five context tests move from the `vote_processor` suite to their own file as `vote_classifier.carries_origin`, `vote_classifier.weight_and_tier`, `vote_classifier.principal_minimum`, `vote_classifier.all_reps_principal` and `vote_classifier.bootstrap_weight`.\n\nNot in this change: `nano::rep_tiers` still refreshes cached tier sets every 10 minutes for the vote rebroadcaster's cleanup, a second way of deriving a tier that the classifier could replace.\n",
+    "draft": false,
+    "pull_request": 5338,
+    "label": "pwojcikdev:vote-classifier",
+    "created_at": "2026-12-06T01:01:30Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-06T01:14:01Z",
+    "run_id": null
+  },
+  {
     "hash": "2115385360dc2eb506fb527711e9c439bf697f98",
     "type": "pull_request",
     "title": "Add bucket that was accidentally removed during refactor of buckets.",
