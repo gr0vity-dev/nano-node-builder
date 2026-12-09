@@ -10141,6 +10141,22 @@
     "landed_at": "2024-02-23T10:29:39Z"
   },
   {
+    "hash": "29071dd9ed04380825441d63ac940fcdbdc6657d",
+    "type": "pull_request",
+    "title": "Back off dependency walker retries, treat originator blocks as live and pick bootstrap work before reserving a peer",
+    "author": "pwojcikdev",
+    "body": "A set of fixes to the bootstrap client that came out of work on fetching missing blocks. Each is independent of the others.\n\n**Dependency walker retries.** When a peer answered that it does not know the block a blocked account waits for, the walker changed nothing and picked the same entry again on its next pass. A dependency that no peer knows was asked for as fast as answers came back until the entry expired, and used up the dependency rate limit that the entries behind it needed. On loopback a single such dependency drew about 2,760 requests in 5 seconds. The account sets now put a dependency on a cooldown each time it is asked for: `account_sets_index::dependency_requested` records the request, and `next_blocking` offers entries in the order they become due, so one that was never asked for comes before one that keeps failing. The cooldown starts at the new `node.bootstrap.account_sets.dependency_cooldown` (1 s) and doubles with every request until it is as long as `blocking_decay`.\n\n**Blocks received from their originator.** A block that a peer created and sent to this node directly arrives as `block_source::live_originator`, which the block processor treats like `live`. The account feedback in `bootstrap_context::inspect` only knew `live`, so the progress of such a block raised the priority of its account and prioritized the destination of a send, which cost pulls that returned nothing, and a missing predecessor did not mark the account as behind. The feedback decision moves out of `inspect` into `classify_feedback` in `account_feedback.{hpp,cpp}`, where both sources map to the same origin through `classify_origin`. The other block sources keep their behaviour.\n\n**Live blocks unblock the accounts they settle.** An account blocked on a missing send was unblocked when that send made progress from any source but live traffic, or when its waiting receive was replayed from the unchecked cache. The cache is bounded, so once the receive had been dropped a send that arrived live left the account blocked until the entry decayed, and nothing put it back into the priority set. Likewise, a block can only follow its account's head, so a block that lands on a blocked account means the block it waited for either landed too or became a fork, yet one that arrived live left the account blocked. `inspect` now unblocks both, whatever the block's source, and live traffic still raises no priority.\n\n**Work before peer.** The dependency, frontier and database strategies reserved a peer and spent a rate limit token before they knew what to request, and held the peer slot while they waited for work. On a synced node the dependency walker waited that way for as long as no account was blocked, and then sent its next request over the channel it had been handed at the start of the wait. All three now wait for their work first and for a peer second, as the priority strategy does.\n\n**Smaller changes.** The strategy to rate limiter mapping, duplicated in `wait_channel` and `wait_channels`, moves into `bootstrap_context::limiter`. The comment on `wait_channels` now matches what the function does on a round that excludes peers.\n\n**Tests.** `bootstrap_account_feedback` checks the feedback for every block result against every block source, and the mapping from source to origin. `account_sets` gains tests for the cooldown, its doubling and its limit, the order in which entries become due, accounts that share a dependency, and dependency accounts being synced into the priority set. In `bootstrap`, `live_send_unblocks_destination` keeps nothing in the unchecked cache and checks that a send arriving live, from its creator or relayed, unblocks the account waiting for it, `live_send_unblocks_only_its_dependents` checks that such a send neither unblocks an account waiting for another block nor prioritizes an untracked destination, `live_block_unblocks_its_account` blocks an account on an open block whose source exists nowhere and checks that a different open block of the account arriving live unblocks it, and `live_block_ignores_untracked_account` checks that a live block leaves an account bootstrap does not track out of the priority set. `pulled_send_keeps_sender_in_full_priority_set` has the dependency walker add a sender at the lowest priority and checks that a pulled send keeps that sender in a full priority set while it restores the destination waiting for the send. `dependency_request_cooldown` has a peer answer that it does not know a dependency and checks that a single request goes out, and `dependency_walker_idle_without_peer` checks that an idle walker waits for no peer.\n",
+    "draft": false,
+    "pull_request": 5313,
+    "label": "pwojcikdev:bootstrap-strategy-fixes",
+    "created_at": "2026-11-27T15:52:01Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-09T01:01:58Z",
+    "run_id": null
+  },
+  {
     "hash": "290b273faa2e5bf54b0ec342a9d235f9d8b67f49",
     "type": "commit",
     "author": "pwojcikdev",
@@ -50802,6 +50818,22 @@
     "build_started_at": "2024-05-14T11:08:37Z",
     "run_id": "9081258968",
     "landed_at": "2024-05-12T21:09:57Z"
+  },
+  {
+    "hash": "cd421bdec483e11f95282237d8b0bdc0dafd4329",
+    "type": "pull_request",
+    "title": "Pace topology repair pages where they are verified, with a duty limit",
+    "author": "pwojcikdev",
+    "body": "## Problem\n\nThe topology bootstrap's repair heads re-verify the discovered range against the ledger for as long as the node runs. The only limit on that sweep was `topo_scan.repair_rate_limit`, a count of repair rounds issued, charged on the scan thread. A count says nothing about how long a page's ledger read takes, so on a slow or busy disk the sweep kept the same pace however long its reads took.\n\n## Changes\n\n- The repair worker holds each page to a `nano::background_pacer` (#5320). A page enters under the bootstrap mutex, is verified without it and leaves with the time its pre-check took, not counting the wait to get the mutex back, so a page that takes long is followed by a rest in proportion. Spearhead pages are not paced.\n- `topo_scan.repair_rate_limit` moves into the pacer and now counts pages verified rather than rounds issued. Its default stays at 20 pages per second. A full page is a reply of about 65 KB, so at one reply per page that is about 1.3 MB per second from peers.\n- New `topo_scan.repair_duty_limit`: the share of wall time in percent that verifying repair pages may take, 20 by default, 0 for no limit.\n- The scan thread no longer consults a limiter, the repair worker's queue is what holds the repair heads back. That queue gets a cap of its own, 4 pages instead of the 64 it shared with the spearhead, so a page is verified soon after it arrives, and the worker wakes the scan loop when a page leaves the queue.\n- Pages held back are counted under `bootstrap_topo_repair` as `rate_limited` and `duty_limited`, and the pacer shows in the topo container info as `repair_pacer`.\n- `nano::background_pacer` asserts in debug builds that one batch runs at a time. Batches are charged as of when they entered, which is only exact when they leave in the order they entered. It also gains an `enter` overload for a batch of one item.\n\n## Behaviour to be aware of\n\n- Repair rounds that end without a page (a timeout, an invalid reply, an empty one) no longer cost anything from `repair_rate_limit`. They are bounded like spearhead rounds: by the head cooldown, the request timeout and `topo_rate_limit`.\n- `repair_rate_limit = 0` no longer lets the sweep run at line rate, the duty limit still holds it.\n\n## Tests\n\n- `bootstrap.topo_repair_rate_limit`: at one page per second each repair page is let in a second after the one before it, counted against the rate limit and not the duty limit.\n- `background_pacer.enter_single` for the new overload. `background_pacer.batches_overlap` is removed with the behaviour it pinned.\n- The daemon config tests cover `repair_rate_limit` and `repair_duty_limit`.\n\n## Not covered\n\n- No test pins the duty limit on the repair path, because nothing a test can reach makes a page slow. The proportional rest itself is pinned by the pacer's own tests.\n- The 20% default has not been measured against a real ledger.\n",
+    "draft": false,
+    "pull_request": 5344,
+    "label": "pwojcikdev:topo-repair-pacing",
+    "created_at": "2026-12-08T18:34:17Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-09T01:01:58Z",
+    "run_id": null
   },
   {
     "hash": "cd53d55254894fb1c9663cd610c5446822ab8131",
