@@ -4476,6 +4476,20 @@
     "landed_at": "2025-06-26T14:51:29Z"
   },
   {
+    "hash": "1308fbb4d4c75448e0a85e4eb3fa53097f98974a",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Report the opened database backend in telemetry (#5342)\n\nTelemetry advertised the configured `database_backend`, so a node\nconfigured with LMDB plus the deprecated `[node.rocksdb] enable` told\nits peers it runs LMDB while its ledger is in RocksDB. Store backends\nnow report their engine through `backend::get_type ()`, and telemetry\ntakes it from the ledger store.",
+    "pull_request": "5342",
+    "created_at": "2026-12-09T15:29:59Z",
+    "landed_at": "2026-12-09T15:29:59Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-10T18:51:19Z",
+    "run_id": null
+  },
+  {
     "hash": "132c4232074f8948ea879f9acc84b58423a7d423",
     "type": "commit",
     "author": "pwojcikdev",
@@ -7062,6 +7076,20 @@
     "landed_at": "2024-11-26T18:52:32Z"
   },
   {
+    "hash": "1c6d35c7b150b7dee1ada90c362fc1bf5f71468d",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Keep rejected database scan queries queued instead of dropping them (#5347)\n\n`database_scan_index::next` dropped every query whose account the\nfilter rejected and read the next batch from the ledger as soon as the\nqueue was empty. While every account the scan could offer had a request\nin flight, each wake of the database strategy's wait loop read the\nledger and threw the result away.\n\nThe queue now holds at most one query per account. A rejected query\nmoves to the back and stays queued. When nothing queued is eligible,\n`next` reads the next batch: accounts new to the queue go ahead of the\nkept ones, and accounts already queued get the cursor of the newer read\ninstead of a second query. The scan stops reading only once each table\nhas had a whole pass that queued nothing new since the queue last\nchanged, and handing out a query counts as a change, so a call with\nnothing eligible no longer reads the ledger on every wake.\n\nThe batch size and the pull count move into a `database_scan` group of\nthe bootstrap config, which the index takes the way the frontier scan\nindex takes its own.",
+    "pull_request": "5347",
+    "created_at": "2026-12-10T14:03:47Z",
+    "landed_at": "2026-12-10T14:03:47Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-10T18:51:19Z",
+    "run_id": null
+  },
+  {
     "hash": "1c7b1d5a2a8579316764fc3bdd28073b26cb7b75",
     "type": "pull_request",
     "title": "Bounded backlog",
@@ -8723,6 +8751,22 @@
     "build_started_at": "2026-03-26T23:25:37Z",
     "run_id": "23623034657",
     "landed_at": "2026-03-19T22:05:37Z"
+  },
+  {
+    "hash": "229d7b84215ad3050cda12cb1f521da01bd0cce0",
+    "type": "pull_request",
+    "title": "Pace log messages through the logger",
+    "author": "pwojcikdev",
+    "body": "`logger.paced (period, keys...)` and `logger.throttled (period, keys...)` return a handle whose `debug`, `info`, `warn`, `error` and `critical` let a message out at most once per period for each combination of keys. They replace the intervals and hand-kept timestamps that paced log lines across the node.\n\n```cpp\nnode.logger.paced (1h, peer).warn (nano::log::type::network, \"Failed to connect to preconfigured peer '{}' ({}): {}\", peer, endpoint, nano::log::as_error (ec));\nlogger.throttled (15s).info (nano::log::type::block_processor, \"{} blocks ({} forced) in processing queue\", queue.size (), queue.size ({ nano::block_source::forced }));\n```\n\n**Two pace modes.** `paced` is for events. A message is held back while its logger runs at the message's level, with info and above counting as one level, and a logger running more verbose than the message logs every line. At the default info level, warnings and errors are paced too; with the type at debug, every one of them is logged and only paced debug lines are held back. `throttled` is for status lines inside loops: it holds a message back at every level, so a logger at debug does not print one on every iteration. `nano::log::is_paced` holds the rule for both.\n\n**Message identity.** A message is named by the place its call is written, together with its log type and level, and keeps a separate pace for each combination of keys, which are hashed with `std::hash`. The log type argument of a paced call converts to `nano::log::site`, whose `consteval` constructor takes the caller's `std::source_location` and hashes its file, line and column at compile time with `nano::location_hash`, new in `hashing.hpp` next to `nano::fnv1a`. Two calls with the same text keep separate paces, and a paced call has to name its log type as a constant.\n\n**Guarding other code.** The handle also has `due (type, level)`, which answers whether a line written there would go out now and counts as that line when it answers true. It is for code only worth running when its line is logged, as in `if (logger.throttled (15s).due (type, level))`. Nothing uses it yet.\n\n**Collision checks in debug builds.** Two places hashing to one site id, or two messages sharing a bucket and a tag in the pacing cache, would hold each other back without anyone noticing. Debug builds catch both: the logger notes the place each site id was first seen at and asserts when the id comes from another place, printing both, and the pacing cache notes which message each slot was written for and asserts, when it holds a message back, that no other message's slot carries the same tag. Release builds compile the checks out.\n\n**Pacing.** Each logger owns a `nano::log::pacing_memo`, safe to call from any thread. Its entries decide under a mutex which line goes out; they remember only the messages currently held back and, beyond 4096 of them, evict the ones expiring first. A message that is held back, the common case, is answered without the lock from a fixed table of atomic words, each packing a tag of the message with the end of its hold. That table is written only under the mutex, with what the entries decided.\n\n**Logger lookup.** Every log call found its type's spdlog logger under a shared lock and a map search, lines the level then filters out included. The logger of each type is now also kept in an array of atomic pointers, so a lookup after the first is one atomic load. Loggers are still made on first use.\n\n**Call sites moved to `paced`.**\n- Preconfigured peer reachout, per peer. Its failure line formats the error through the new `nano::log::as_error`, which renders a `std::error_code` as its message, value and category, the way the `boost::system::error_code` formatter does, so a held-back failure builds no message.\n- The wallet's locked representative warning, per wallet. It kept its last time in a function-local static shared by every wallet and node in the process, so one wallet's warning silenced the others.\n- The low online weight warning and the stalled topology discovery warning.\n\n**Call sites moved to `throttled`.**\n- The queue status lines of the block, vote, vote cache and message processors (the last per shard), the cementing set, both rebroadcasters, the local block broadcaster and the vote replier.\n- The capacity warnings of the rebroadcasters and the vote generator, the block processor's backlog and cooldown warnings, the notification queue warning of active elections, the HTTP callback backlog warning and the listener's wait for free slots.\n- The progress lines of the ledger index migrations, which now log their first line at the start.\n\nNo interval paces a log line any more.\n\n**Behaviour changes.** With a type at debug, its `paced` lines are logged on every occurrence. The `large_backlog` stat of the HTTP callbacks counts every notification posted while the backlog is large, instead of once per logged warning.\n\n**Cost.** Nanoseconds per call at -O2 on an Apple M-series machine, with every thread calling in a tight loop:\n\n| Threads | Interval check | Throttled call, held back | Log call's logger lookup, before | after |\n|---|---|---|---|---|\n| 1 | 19 | 21 | 18 | 1 |\n| 2 | 19 | 22 | 121 | 1 |\n| 4 | 19 | 21 | 242 | 1 |\n| 8 | 19 | 21 | 373 | 1 |\n\nThe throttled column is the same whether the threads log one message or each its own. The numbers are medians of three runs of a standalone benchmark built around the real `log_pacing.cpp`, with the logger lookup modelled.\n\n**Logging header.** Every function in `logging.hpp` is declared in its class and defined after the namespace. `event_formatter`'s stream operator moves to `logging.cpp` as a friend of the logger, `nano::log::arg` becomes a plain aggregate, and the level converters become the free functions `nano::to_spdlog_level` and `nano::from_spdlog_level`.\n\n**Tests.** The `log_pacing` suite covers the hold period, separate messages, expiry, eviction by expiry rather than age, lines without a hold, holds shorter than the lock-free table's resolution, more messages than that table has room for, and one line going out across many threads. `log_pace_mode.is_paced` pins the level rule for both modes, and the `log_site` tests the call-site identity and that `due` holds its place back. `hashing.fnv1a_reference` pins the published FNV-1a values, `hashing.location_hash` that places hash apart, and `log_format.as_error` covers the error code wrapper.\n",
+    "draft": false,
+    "pull_request": 5348,
+    "label": "pwojcikdev:paced-logging",
+    "created_at": "2026-12-09T17:55:58Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-10T18:51:19Z",
+    "run_id": null
   },
   {
     "hash": "229e5a040a4a2c59ccc9d0d013fe8118e0c69ec4",
@@ -13418,6 +13462,20 @@
     "built_at": "2023-02-05T18:37:55Z",
     "build_status": "pass",
     "docker_tag": "gr0v1ty/nano-node:3621d2df32664df0f2842abc81416dc4ccadf152"
+  },
+  {
+    "hash": "36335fc90db38015b9555fff8e7cdb721de4bd56",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Disable the rep crawler in vote generator tests that count votes (#5345)\n\nbasic_broadcast, normal_upgraded_to_final and block_missing_skipped\ncount every vote that reaches node.observers.vote and expect only the\nvotes they ask for. With the rep crawler on, the node queries itself\nover loopback on every crawl, and once the genesis key is in the\nwallet it answers each query with a final vote that reaches the same\nobserver. normal_upgraded_to_final failed this way on macOS RocksDB,\nwhere the count went past 2 and climbed to 11 and 12 by the deadline.\n\nA temporary 3 s wait before each test's first vote request made all\nthree fail on both backends, and pass with the crawler disabled.",
+    "pull_request": "5345",
+    "created_at": "2026-12-09T15:44:25Z",
+    "landed_at": "2026-12-09T15:44:25Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-10T18:51:19Z",
+    "run_id": null
   },
   {
     "hash": "364c09894f272ca5933bc90524471a3e4a8dd5c6",
@@ -19961,6 +20019,20 @@
     "docker_tag": "gr0v1ty/nano-node:50648b27ee71c4b924c27c368e070d14d8034f99"
   },
   {
+    "hash": "509119e9411d7c355954993b00e53b212c8a6b81",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Fix lost wake-up in the priority scheduler and check for free election slots periodically (#5349)\n\n* Check for free election slots periodically in the priority scheduler\n\nThe run loop of `scheduler::priority` waited on its condition with no\ntimeout, on a predicate that reads election vacancy. Vacancy is capped\nby the room left in the cementing set, and that set drains without\nnotifying the scheduler. A block queued while the cementing set was\nfull stayed queued, next to free vacancy, until an unrelated election\nor activation woke the loop.\n\nThe wait is now bounded by the new `priority_scheduler.check_interval`\nconfig, 250 ms by default. When the interval passes with nothing to\nactivate the loop goes back to waiting, so `batch_activated` and the\nloop stat fire as before.\n\n`priority_scheduler.vacancy_without_notification` holds a block in the\ncementing set through the ledger write lock, queues another block and\nlets the set drain. It fails on both backends with the untimed wait.\n\n* Add `WAIT_UNTIL` test macro\n\nSpins until a steady clock time point without sleeping or polling the\nsystem, for tests that need a gap of a few microseconds between two\nsteps. `WAIT` polls the system and cannot hit a gap that short.\n\n* Fix lost wake-up in the priority scheduler\n\n`scheduler::priority::notify ()` was a bare `notify_all`, while the\nrun loop's predicate reads each bucket's elections and the election\nvacancy, neither of them under the scheduler's mutex. An election\nerased between the loop's predicate and its wait freed a slot and\nnotified a thread that was not waiting yet. The loop then slept next\nto a free slot and a queued block until an unrelated election or\nactivation notified it again.\n\n`notify ()` now takes the scheduler's mutex first. The run loop holds\nit from its predicate until it waits, so the notifier has to wait\nuntil the loop has finished falling asleep.\n\nThe schedulers were notified through the `vacancy_updated` event of\n`active_elections`, which also fired when an election started. A\nbucket starts its elections while holding its own mutex, so the run\nloop would have taken the scheduler's mutex under a bucket's, the\nreverse of the order in its predicate. Starting an election frees\nnothing, so the event is now `vacancy_freed` and fires only when an\nelection is erased or the container is cleared.\n\n`priority_scheduler.freed_slot_race` runs 100 rounds of a bare\nnotification followed by erasing the election that holds a bucket's\nonly slot, with the check interval out of reach. Without the lock it\nfails on both backends; a 200 round probe of the same steps left the\nqueued block stranded in 4 to 10 rounds.\n\n* Test that an idle check of the priority scheduler starts nothing\n\nThe run loop now wakes up every check interval. When it finds nothing\nto activate it has to go back to waiting, without counting a loop pass\nor reporting an empty batch through `batch_activated`.\n`priority_scheduler.idle_check` lets many intervals pass on an empty\npool and reads the loop stat. Without the early return to the wait the\nstat counts every interval and the test fails on both backends.\n\n* Cover the priority scheduler section in the TOML config tests\n\nThe daemon config tests read every scheduler section except\n`[node.priority_scheduler]`, so a key of it that was not parsed, such\nas the new `check_interval`, went unnoticed. Both tests now check all\nseven keys of the section.\n\n* Move the `election_scheduler` tests into the suites of what they test\n\n`election_scheduler` is the former name of `scheduler::priority`, and\nits test file kept three tests next to the newer `priority_scheduler`\nsuite. `activate_one` and `no_vacancy` drive the priority scheduler and\njoin that suite. The third starts no election through it: it upgrades\nan optimistic election with `active_elections::insert` and checks the\nvote broadcast that follows, so it joins the transition tests of\n`active_elections` as `transition_to_priority_broadcasts_vote`, the\nname `transition_optimistic_to_priority` being taken there by a test of\nthe index counts.\n\nThe moved tests gain descriptions and step comments where they had\nnone. The static keys and blocks at the top of the old file were used\nby no test and go with it.",
+    "pull_request": "5349",
+    "created_at": "2026-12-10T02:47:02Z",
+    "landed_at": "2026-12-10T02:47:02Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-10T18:51:19Z",
+    "run_id": null
+  },
+  {
     "hash": "50929a0c0c5f014a25d54e50efa96fcf017efa43",
     "type": "commit",
     "author": "pwojcikdev",
@@ -26375,6 +26447,22 @@
     "run_id": "12212814491"
   },
   {
+    "hash": "69152af89994ab477654367c0bfbff77728621de",
+    "type": "pull_request",
+    "title": "Move the bootstrap scan configs into nano::bootstrap",
+    "author": "pwojcikdev",
+    "body": "The bootstrap's config groups `account_sets_config`, `frontier_scan_config`, `topo_scan_config` and `database_scan_config` lived in plain `nano::`, while the indexes that take them (`account_sets_index`, `frontier_scan_index`, `topo_scan`, `topo_blocks`, `topo_gaps`, `topo_skip_policy`, `database_scan_index`) live in `nano::bootstrap` and name them unqualified. This moves the four classes into `nano::bootstrap`.\n\n- `bootstrap_config.hpp`: the four classes sit in a `nano::bootstrap` block; `bootstrap_config` stays in `nano` and names its four members `nano::bootstrap::...`\n- `nano/node/fwd.hpp`: the forward declarations of `account_sets_config` and `database_scan_config` move to the `nano::bootstrap` block\n- `topo_skip_policy` and the core tests spell the moved types `nano::bootstrap::...`; the other index headers already name them unqualified from inside `nano::bootstrap` and are unchanged\n\nNo behaviour change. The TOML layout and keys stay as they were. `bootstrap_config` and `bootstrap_server_config` stay in `nano`, since `node_config` and code outside the bootstrap refer to them.\n",
+    "draft": false,
+    "pull_request": 5350,
+    "label": "pwojcikdev:bootstrap-config-namespace",
+    "created_at": "2026-12-10T14:15:08Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-10T18:51:19Z",
+    "run_id": null
+  },
+  {
     "hash": "6919428cca3d025c1e3aec866140b767419481b8",
     "type": "pull_request",
     "title": "Disable `peer_container.list_fanout` test",
@@ -32355,6 +32443,20 @@
     "landed_at": "2024-07-10T19:48:00Z"
   },
   {
+    "hash": "809f0a8ef57990062d1900b10ec1cb5070b2bf62",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Back off dependency walker retries, treat originator blocks as live and pick bootstrap work before reserving a peer (#5313)\n\n* Extract the bootstrap account feedback policy\n\nbootstrap_context::inspect decided inline, per block result, whether a\nprocessed block feeds the account sets: a progress block unless it came\nfrom live traffic, a gap source only when bootstrap pulled the block,\na gap previous only from live traffic. Those three source checks move\ninto classify_feedback, a pure function of the result and the block\nsource, and inspect switches on what it returns.\n\nWhat each case does to the account sets is unchanged and stays in\ninspect, since the sets are state that several strategies share.\n\nA table test walks every result against every block source.\n\n* Treat blocks received from their originator as live in bootstrap\n\nA block that a peer created and sent to this node directly arrives\nwith the block source live_originator, which the block processor\nhandles like live. The bootstrap account feedback only knew live, so\nit took such a block for anything but live traffic: its progress\nraised the priority of its account and prioritized the destination of\na send, each of which cost pulls that returned nothing, and a missing\npredecessor did not mark its account as behind.\n\nBoth sources now share the origin live. The mapping from block source\nto origin is declared next to the feedback policy as classify_origin.\n\n* Unblock an account when the send it waits for arrives live\n\nAn account that bootstrap blocked on a missing send was unblocked only\nwhen that send made progress from a source other than live traffic, or\nwhen its waiting receive was replayed from the unchecked cache. The\ncache is bounded, so once the receive had been dropped a send arriving\nlive left the account blocked until the entry decayed, and nothing put\nit back into the priority set afterwards. Treating originator blocks as\nlive extended this to sends pushed by their creator.\n\nA send that makes progress now unblocks the account blocked on its hash\nwhatever its source. Live traffic still raises no priorities.\n\n* Back off repeated requests for the account of a missing dependency\n\nWhen a peer answered that it does not know the block a blocked\naccount waits for, the dependency walker changed nothing and picked\nthe same entry again on its next pass, the oldest one with no request\nin flight. A dependency that no peer knows was asked for as fast as\nanswers came back, for as long as the entry lived, and took the\ndependency rate limit away from the entries behind it.\n\nThe account sets now put a dependency on a cooldown every time it is\nasked for. The cooldown starts at\nnode.bootstrap.account_sets.dependency_cooldown, one second by\ndefault, and doubles with every request until it is as long as a\nblocked entry lives. Entries are offered in the order they become\ndue, so one that was never asked for comes before one that keeps\nfailing.\n\n* Pick bootstrap work before reserving a peer for it\n\nThe dependency, frontier and database strategies reserved a peer,\nand spent a token of their rate limit, before they knew what to\nrequest. A strategy with nothing to do held that peer slot while it\nwaited. The dependency walker on a synced node waited for hours that\nway, kept the channel it was handed alive for as long, and sent its\nnext request on a channel that had long since closed.\n\nEach of them now waits for its work first and for a peer second, the\norder the priority strategy already uses.\n\n* Select a bootstrap strategy's rate limiter in one place\n\nwait_channel and wait_channels each carried an identical lambda that\nmaps a strategy to its rate limiter. The mapping moves into\nbootstrap_context::limiter, so a new strategy is added to it once.\n\n* Correct the comment on bootstrap_context::wait_channels\n\nThe comment said the first lease only blocks on a round that excludes\nno peer. The function blocks for the first lease on every round,\nuntil a peer outside the exclusions has room or every matching peer\nis excluded, which is what a caller topping up a round relies on.\n\n* Unblock an account when its own block arrives live\n\nA block can only follow its account's head, so once a block lands on an\naccount that bootstrap blocked, the block it waited to insert has either\nlanded too or become a fork. Every source but live traffic already\nunblocked the account. A block arriving live left it blocked until its\nmissing source arrived or the entry decayed, and decay does not return\nthe account to the priority set. Treating originator blocks as live\nextended this to blocks pushed by their creator.\n\nA block that makes progress now unblocks its account whatever its\nsource. Live traffic still raises no priorities.\n\n* Raise a pulled send's sender before restoring its destination\n\nUnblocking the destination of a send, and the account of any block,\nmoved ahead of the switch on the block's feedback, so the sender's\npriority_up ran after the destination was put back into the priority\nset. In a full set, a sender the dependency walker had just added at\nthe lowest priority was evicted by its own destination and came back\nat the initial priority, the first entry to go again.\n\nLive progress now has feedback of its own, which only unblocks the\naccount and the send's destination, and every other source handles\nprogress in the order it did before.\n\n* Share a dependency's request schedule with accounts blocked on it later\n\nEach account blocked on a dependency kept its own request count and due\ntime, and a newly blocked one started with none. An account blocked\nduring the cooldown made the dependency due at once and restarted its\nbackoff.\n\nA newly blocked account now takes over the request count and the due\ntime of an account already blocked on the same dependency. It does not\ntake over the account a peer named for the dependency, which nothing\nverified, so the dependency is asked for once more.\n\n* Start a dependency's cooldown when the walker sends its request\n\nThe walker picked a dependency and put it on cooldown before it waited\nfor a peer. A wait longer than the cooldown left the dependency due\nagain by the time the request went out, so an answer that the peer did\nnot know the block was followed by another request at once. A\ndependency whose waiting accounts were released during the wait was\nstill asked about.\n\nThe walker now waits only until a dependency is due, picks it once a\npeer is reserved and starts its cooldown then, and gives the peer back\nwhen nothing is due any more.\n\n* Pass the time into the frontier scan index\n\nThe index read the clock itself, so a test could only show a head\ncoming off its cooldown by sleeping past it. next () now takes the time\nas a parameter that defaults to the current time, as the account sets\nand the token bucket do, and stamps a head with that time. The cooldown\ntest passes explicit times instead of sleeping.\n\n* Start a frontier head's cooldown when its request is sent\n\nThe frontier scan picked a head, which counts the request and starts\nthe head's cooldown, before it waited for a peer. A wait longer than\nthe cooldown left a head that had sent all its requests due again as\nsoon as the request went out, and the request carried the cursor from\nbefore any reply that arrived during the wait.\n\nThe scan now waits until a head is due without picking it, and picks\nthe head once a peer is reserved.\n\n* Cap the dependency cooldown at a configurable max_backoff\n\nThe dependency cooldown doubled until it was as long as a blocked\naccount stays in the set, fifteen minutes by default, and its last\ndoubling could overshoot even that. A dependency that no peer knew was\nthen asked for again only every quarter of an hour, and a late waiter\nthat took over the cooldown could expire before its next request.\n\nThe doubling now stops at the new account_sets.max_backoff, a minute by\ndefault. A value at or below the base cooldown, zero included, keeps\nevery wait at the base.\n\n* Queue a new dependency behind retries that were due before it\n\nA dependency new to the blocked set was due at the clock's epoch, so the\nwalker offered it ahead of every retry, however overdue. With gaps found\nfaster than the walker asks about them, an account could get a single\nlookup before it expired from the set.\n\nA new dependency is now due from the time its account is blocked, and\nthe walker offers dependencies in plain order of due time.",
+    "pull_request": "5313",
+    "created_at": "2026-12-09T18:18:31Z",
+    "landed_at": "2026-12-09T18:18:31Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-10T18:51:19Z",
+    "run_id": null
+  },
+  {
     "hash": "80ab9b167658c57981eae9643d0fed9a7bb0ae93",
     "type": "pull_request",
     "title": "Add `topo_height` field to block sideband",
@@ -35053,6 +35155,20 @@
     "landed_at": "2025-04-20T20:49:51Z"
   },
   {
+    "hash": "8c7dc54143ced77334d001f69de2efaa960da3f3",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Pace topology repair pages where they are verified, with a duty limit (#5344)\n\n* Hold a pacer to one batch at a time\n\nA batch is charged as of when it entered. The buckets refill lazily and\nnever rewind, so a charge dated before the last one cannot take back\nwhat the cap already discarded: two batches that overlap owe a\ndifferent rest depending on which of them leaves first.\n\nNo caller overlaps batches on one pacer, the bootstrap server gives\neach thread its own. try_enter now asserts in debug builds that the\nprevious batch has left, and the test that let two batches overlap is\ngone.\n\n* Let a batch of one item enter the pacer without a demand\n\nA caller that paces one item at a time had to pass a function that\nreturns one. enter now has an overload without the demand, for a batch\nof one item.\n\n* Pace topology repair pages where they are verified, with a duty limit\n\nThe repair sweep re-verifies the discovered range against the ledger\nfor as long as the node runs. Its only limit was a count of repair\nrounds issued, charged on the scan thread, which says nothing about how\nlong a page's ledger read takes on the repair worker.\n\nThe repair worker now holds each page to a background pacer. A page\nenters under the bootstrap mutex, is verified without it and leaves\nwith the time its pre-check took. repair_rate_limit moves into the\npacer and counts pages verified rather than rounds issued, and the new\ntopo_scan.repair_duty_limit, 20 percent by default, makes a page that\ntakes long be followed by a rest in proportion. One worker thread\nverifies repair pages, so one batch runs at a time.\n\nThe scan thread no longer consults a limiter: the repair worker's\nqueue is what holds the repair heads back. Rounds that end without a\npage (a timeout, an invalid reply, an empty one) no longer cost\nanything from the rate limit; they are bounded like spearhead rounds,\nby the head cooldown, the request timeout and topo_rate_limit.\n\nPages held back are counted under bootstrap_topo_repair as\nrate_limited and duty_limited, and the pacer shows in the topo\ncontainer info as repair_pacer.\n\n* Keep the repair queue short and wake the scan loop when a page leaves it\n\nWith the pacing on the repair worker, its queue fills to the cap\nwhenever a limit binds, and a page then waits for every page ahead of\nit. At the 64 pages the two pre-check pools shared, a page of the\ntrailing band waited behind dozens of broad-sweep pages before it was\nverified.\n\nThe repair pool now has a cap of its own, 4 pages, which still keeps\nthe worker fed across a request round trip at the default rate. The\nworker notifies the bootstrap condition when a page leaves, so the\nscan loop issues the next round then rather than at its next poll.",
+    "pull_request": "5344",
+    "created_at": "2026-12-09T15:44:43Z",
+    "landed_at": "2026-12-09T15:44:43Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-10T18:51:19Z",
+    "run_id": null
+  },
+  {
     "hash": "8c8a69bf4a109a14ee04f800c4006d1d03505c52",
     "type": "pull_request",
     "title": "Fix correctness, sanity check, and resolve shutdown issue.",
@@ -36301,6 +36417,20 @@
     "docker_tag": "gr0v1ty/nano-node:919cec4ea248cddbc1fbb697a4580db0ab15c0a1",
     "build_started_at": "2024-05-04T09:21:56Z",
     "run_id": "8949517908"
+  },
+  {
+    "hash": "91a96e82909a58b7e383083a996b37a226135050",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Report wallet_not_found from operations on a destroyed wallet and refresh ledger transactions in wallet scans (#5346)\n\n* Rename wallets::receive_confirmed to receive_cemented_send\n\nThe name read as a receive block having been confirmed. The function\nreceives a cemented send into every local wallet that holds its\ndestination, so the name and the send_hash parameter now say which\nblock is meant.\n\n* Search receivables from a snapshot of the wallet's accounts\n\nThe search read its accounts through one wallet transaction that stayed\nopen while it walked the ledger, and began a new ledger transaction for\nevery account. It now takes the representative and the accounts it can\nreceive for first, ends the wallet transaction, and walks the ledger\nwith one transaction that is refreshed between accounts. What it\nreceives and which elections it starts is unchanged.\n\n* Report wallet_not_found from operations on a destroyed wallet\n\nA wallet can be destroyed, or dropped by a reload, while a scan, a queued\naction or an RPC request still holds it. Such a wallet is now closed:\neach of its operations checks for that before using the store and fails\nwith wallet_not_found where it returns an error code, or reads as an\nempty, locked wallet.\n\nDestroying a wallet closes it with the wallet write transaction and\nwallets::mutex both held. A write operation checks under its write\ntransaction and a read operation under wallets::mutex, which it now holds\nfor as long as it reads the store, so a wallet's table is not dropped\nunder an operation. The check whether a wallet is unlocked with the empty\npassword derives its key under no lock, between a read of the salt and\nthe comparison, so the derivation holds up neither wallet lookups nor\nwallet writes.\n\nreceive_cemented_send finds the wallets that hold the destination under\nthe mutex instead of from a copy of the wallet list.\n\n* Keep the action queue out of wallet destruction\n\ndestroy and stop took action_mutex inside wallets::mutex so that the\nqueue's check of a wallet could not race its destruction. The queue now\nreads the wallet's closed flag, and an action that starts on a wallet\ndestroyed right after that check is told so by the wallet's own\noperations. action_mutex guards the queue alone and nothing is taken\nunder it, and wallet::live is gone with its last caller.\n\n* Refresh the ledger transaction during a wallet seed scan\n\nThe scan for the seed accounts in use held one ledger read transaction\nfrom its first account to its last, and it goes on for as long as it\nkeeps finding accounts in use. It now refreshes that transaction as it\ngoes.\n\n* Return the restored count from wallet::change_seed\n\nThe RPC handlers read the count of restored accounts in a second call\nafter the seed change, so the count could describe a later state of the\nwallet than the account returned with it. change_seed now returns both\nfrom the transaction that restored the accounts.\n\n* Treat a missing wallet entry as already deleted\n\nentry_del returns when the store holds no entry under the key, the way\nit did before the wallet store's database errors became release asserts.\nAn entry may have been deleted between a caller's lookup and its own\ndelete.",
+    "pull_request": "5346",
+    "created_at": "2026-12-10T14:25:52Z",
+    "landed_at": "2026-12-10T14:25:52Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-10T18:51:19Z",
+    "run_id": null
   },
   {
     "hash": "91b336d5b60480caa31bf152dccf9cc9948b2ba2",
@@ -41138,6 +41268,22 @@
     "docker_tag": "gr0v1ty/nano-node:a3ea5fae31b7cec441aa6f7bf5ababe8b2d4b95f",
     "build_started_at": "2024-05-06T14:51:01Z",
     "run_id": "8971107485"
+  },
+  {
+    "hash": "a401251e6273063e21ea6dcde5782ec5a7ad3740",
+    "type": "pull_request",
+    "title": "Add the vote_req, vote_ack and vote_publish messages with versioned votes",
+    "author": "pwojcikdev",
+    "body": "A `confirm_ack` carries only block hashes, so a vote for a block the receiver does not hold cannot be tied to the root it competes at unless an election for that block already exists. A `confirm_req` carries no id, so a requester cannot match replies to its requests or pace a peer by them. And a vote on the wire has no room for a version, so its signed content cannot grow without a new message for every place a vote travels. This PR adds the message formats for the fix: a vote request and answer pair with ids and exact qualified roots, a flood message for votes, and a framing that carries each vote's version, which leaves room for a vote version that signs each hash together with its qualified root. Votes stay at version 1; nothing sends the new messages yet.\n\n## Qualified roots on the wire\n\nA qualified root gets a compact 33 byte form, `nano::compact_root`: the root, then a flag byte for its shape. A qualified root takes only two shapes, previous equal to the root, or previous zero for the first block of an account, so the flag is `0` or `1` and any other value is malformed; `qualified_root::compact ()` and a constructor from a `compact_root` convert between the two. `nano::qualified_hash` pairs a block hash with the qualified root the block sits at, 65 bytes on the wire; `nano::block_hash` gets its own `serialize` and `deserialize` for the hash part. The plain 32 byte root `confirm_req` uses is ambiguous where a root is both an existing block's hash and an opened account; the qualified root is not.\n\n## Votes on the wire\n\nA vote's wire form is its body: account, signature, packed timestamp and hashes, which says neither how many hashes it holds nor which version it is. Messages that carry several votes frame each body:\n\n```\n[1]       hash count\n[1]       vote version, 1 today\n[...]     body: [32] account, [64] signature, [8] timestamp, [N x 32] hashes\n```\n\nA frame naming a version the node cannot read makes the message malformed, and an ack stops reading votes at the first one it cannot read. `confirm_ack` keeps carrying the bare body, with the hash count and the version in its header.\n\nEvery request names the highest vote version its sender reads, so an answer never holds a vote the requester cannot parse.\n\n## New messages: `vote_req` (0x10), `vote_ack` (0x11) and `vote_publish` (0x12)\n\n```\nvote_req\n[8]       id, big endian\n[1]       flags: 0x01 include non-final votes, otherwise only final votes are wanted\n[1]       highest vote version the requester reads, at least 1\n[1]       count of requested blocks, 1 to 255\n[N x 65]  requested blocks, each a qualified_hash\n\nvote_ack\n[8]       id of the request it answers, big endian\n[1]       flags: 0x01 refused, no votes follow\n[1]       count of votes\n[N x ...] votes, each framed\n\nvote_publish\n[1]       flags: 0x01 rebroadcasted by a peer, not sent by the node of the representative that signed the vote\n[...]     one vote, framed\n```\n\nA request gets exactly one ack, holding as many votes as fit its one byte count and 16 bit payload length, seven votes of 255 hashes each; a vote that would overflow the ack is left out, while later ones that still fit go in. An answer may hold no votes; a refusal that carries votes is malformed. `vote_publish` floods a vote the way `publish` floods a block and carries no id; one vote per message keeps the duplicate filter effective. All three put the payload length in the header extensions and ignore bytes past their fields, which leaves room for fields added later.\n\nRealtime connections accept all three. The dispatcher drops `vote_req` and `vote_ack` for now, counted under `message_drop`, and hands the vote of a `vote_publish` to the vote processor the way it does for a `confirm_ack`: as a rebroadcast when the flag is set, so the rep crawler does not take the peer for the representative, with the zero account and peering-only drops, and releasing the duplicate filter when the processor refuses it.\n\n## Changes to existing messages\n\n- `confirm_req` asks for non-final votes with header bit `0x0008`. Older nodes read only the count and the bit that selects its encoding, so they ignore the flag and keep answering with final votes.\n- `confirm_req` and `confirm_ack` hold a vote version in the `0x0f00` bits of their header extensions, where every node writes the block type `not_a_block` (1) and none reads it back. In a `confirm_ack` it is the version of the vote, which decides the length of its body, and a version the node cannot read is refused with the header. In a `confirm_req` it is the highest version the requester reads, and 0 is malformed. Every node writes 1, which reads as version 1, so the bytes on the wire do not change.\n- `vote_relay_req` names each requested block as a `qualified_hash` and carries the highest vote version its sender reads after its flags.\n- `vote_relay_ack` carries its votes framed.\n- The relay pair moves to 0x13 and 0x14, behind the direct vote messages.\n\nNeither relay message has been released, so their formats and numbers change in place.\n\n## Duplicate filter\n\nA `vote_publish` is digested by the body of its vote alone, under a domain that names the vote's version, so one vote counts once whether its representative's node sent it or a peer rebroadcast it, and a `vote_publish` cannot get a vote already seen past the filter again by appending bytes the parser ignores. A `vote_publish` whose vote cannot be located digests as a whole and the parser refuses it.\n\nA `confirm_ack` keeps a domain of its own, which now names the vote version from its header. It may answer a `confirm_req`, so a vote seen in a `vote_publish` does not make the requested copy a duplicate. `vote_req` and `vote_ack` do not go through the filter at all: the votes in an ack were asked for.\n\n## Compatibility\n\nA v28 node closes the connection on a message type it does not know, so `vote_req`, `vote_ack` and `vote_publish` may only go to peers that understand them; older peers keep getting `confirm_req` and `confirm_ack`. The senders that add this check come with the follow-ups that send the messages.\n\n## Tests\n\n- `numbers`: a block hash's round trip and a stream that ends before its 32 bytes; conversion between a qualified root and its compact form for both shapes, the compact form's round trip and malformed flags.\n- `qualified_hash` (new file): round trip, the same root apart in its two shapes, malformed input.\n- `vote`: the frame layout, framed and bare round trips, frames and bodies cut short, unknown versions, locating the body of a framed vote.\n- `message`: `confirm_req` finality flag next to both count encodings; the vote version in both confirm headers; relay request entries and version byte; relay ack framed votes and batching up to the payload limit; `vote_req` and `vote_ack` round trips, defaults, refusals, answers without votes, malformed and inconsistent payloads, maximum sizes with the votes past them left out, and an unreadable vote ending an ack; `vote_publish` layout, rebroadcast flag, malformed payloads and trailing bytes.\n- `deserialize_message`: samples of the new and changed messages run through the shared truncation, trailing byte, length mismatch and round trip tests; an unknown `confirm_ack` version refused with the header and a `confirm_req` naming version 0 refused with its payload; `vote_publish` carrying the digest it was filtered under; votes in `vote_ack` and `vote_publish` sharing one instance through the vote uniquer.\n- `message_filter`: `vote_publish` is deduplicated; one vote digests alike in a `vote_publish`, rebroadcast or with bytes appended, and apart in a `confirm_ack`; a vote that cannot be located matches none.\n- `message_dispatcher`: `vote_publish` live and rebroadcast sources, zero account, peering-only and refused votes.\n- `tcp_server`: realtime connections take `vote_req`, `vote_ack` and `vote_publish`; a duplicate `vote_publish` is counted without closing the connection; one dropped by a full queue leaves the filter; one vote gets through in both a `confirm_ack` and a `vote_publish`, whichever comes first.\n",
+    "draft": false,
+    "pull_request": 5328,
+    "label": "pwojcikdev:vote-request-messages",
+    "created_at": "2026-12-04T17:16:02Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-10T18:51:19Z",
+    "run_id": null
   },
   {
     "hash": "a40bdcd47049668526e834110a22c88601f705b8",
@@ -59113,6 +59259,20 @@
     "built_at": "2023-06-01T20:21:15Z",
     "build_status": "pass",
     "docker_tag": "gr0v1ty/nano-node:ee5dc3177ada10ad0e11984bb3b735abcf639c52"
+  },
+  {
+    "hash": "ee63f116b3a5dea98f6e88654c0506d2cdc75e9d",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Release locally refused reachouts at once and back off failed ones (#5287)\n\n* Rename the network cleanup loop to maintenance and cleanup to purge\n\nThe network's cleanup loop follows the maintenance pattern of\nbootstrap_context: run_maintenance keeps the wait, the stop check and\nthe loop_maintenance stat, and one maintenance round purges idle\nchannels and ages the duplicate filter. The thread role becomes\nnetwork_maintenance. The keepalive loop is split the same way, with\none round in keepalive ().\n\nnetwork::cleanup is renamed purge and the disable_connection_cleanup\nnode flag disable_connection_purge. network_constants replaces\ncleanup_period and cleanup_cutoff () with channel_purge_cutoff, still\n300 s and 5 s on dev. cleanup_period_half (), idle_timeout and the\nloop_cleanup stat had no other users and are removed.\n\n* Track reachouts in an index and release the ones this node refuses\n\ntcp_channels kept its reachout attempts in a container of its own, read\nthe clock while inserting and dropped old attempts inline in its purge.\nThat bookkeeping is now nano::transport::reachout_index, which takes the\ntime from its callers and holds no lock, so its suite drives it without\na node. It keeps develop's behaviour: an attempt holds its endpoint\nuntil a channel to it is created or a purge drops it, and the attempts\ncount toward the per IP and per subnetwork limits.\n\nOne thing changes. When start_tcp refuses a merge, this node refused it\nitself, which says nothing about the peer, so merge_peer now releases\nthe reachout at once instead of holding the endpoint until the purge.",
+    "pull_request": "5287",
+    "created_at": "2026-12-09T18:05:57Z",
+    "landed_at": "2026-12-09T18:05:57Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-10T18:51:19Z",
+    "run_id": null
   },
   {
     "hash": "ee66bbafad31b4604235d6592647051b3450e3f3",
