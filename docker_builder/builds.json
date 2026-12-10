@@ -10828,6 +10828,22 @@
     "landed_at": "2024-08-19T14:06:17Z"
   },
   {
+    "hash": "2ba1f9d0ca5c3e5aa7f74747d6584d1d03a6963c",
+    "type": "pull_request",
+    "title": "Move the bootstrap scan configs into nano::bootstrap",
+    "author": "pwojcikdev",
+    "body": "The bootstrap's config groups `account_sets_config`, `frontier_scan_config`, `topo_scan_config` and `database_scan_config` lived in plain `nano::`, while the indexes that take them (`account_sets_index`, `frontier_scan_index`, `topo_scan`, `topo_blocks`, `topo_gaps`, `topo_skip_policy`, `database_scan_index`) live in `nano::bootstrap` and name them unqualified. This moves the four classes into `nano::bootstrap`.\n\n- `bootstrap_config.hpp`: the four classes sit in a `nano::bootstrap` block; `bootstrap_config` stays in `nano` and names its four members `nano::bootstrap::...`\n- `nano/node/fwd.hpp`: the forward declarations of `account_sets_config` and `database_scan_config` move to the `nano::bootstrap` block\n- `topo_skip_policy` names `topo_scan_config` unqualified, like the other indexes in `nano::bootstrap`, whose headers are unchanged; the core tests spell the moved types `nano::bootstrap::...`\n\nNo behaviour change. The TOML layout and keys stay as they were. `bootstrap_config` and `bootstrap_server_config` stay in `nano`, since `node_config` and code outside the bootstrap refer to them.\n\n",
+    "draft": false,
+    "pull_request": 5350,
+    "label": "pwojcikdev:bootstrap-config-namespace",
+    "created_at": "2026-12-10T14:15:08Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-10T20:26:49Z",
+    "run_id": null
+  },
+  {
     "hash": "2ba3e880c6810b2b9f035e9363fa21954857bb85",
     "type": "pull_request",
     "title": "docs: fix typos in some files",
