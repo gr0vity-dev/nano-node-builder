@@ -6482,6 +6482,22 @@
     "run_id": "8346341131"
   },
   {
+    "hash": "1a41776273b162a08cec86d27f1a0d597919a90a",
+    "type": "pull_request",
+    "title": "Give block_confirmed observers the ledger copy of the winner",
+    "author": "pwojcikdev",
+    "body": "An election's winner can be a copy of its block without sideband, such as one taken from the fork cache. A block confirmed by its own election was reported with that copy as `status.winner`, while the websocket server, the HTTP callbacks and the IPC broker read the winner's sideband for the state subtype, the linked account, the sideband info and the account of a state block. `active_elections::notify_observers` already read the ledger copy for the account, amount and send/epoch flags it reports.\n\n`active_elections::block_cemented` now puts the cemented block in the status as its winner: the copy the cementing set read from the ledger, with its sideband and its hash already computed, so observers on other threads only read it. The tally, counts and timing of the election's status are unchanged.\n\nThe new tests confirm a block whose election holds the fork cache copy and check what each consumer receives:\n\n- `active_elections.block_confirmed_ledger_winner`: the observer payload\n- `websocket.confirmation_fork_cache_send` and `websocket.confirmation_fork_cache_change`: the confirmation message with the block, linked account and sideband, for a send and a change\n- `http_callbacks.confirmation_fork_cache_change`, in a new suite file: the callback body\n- `ipc.confirmation_fork_cache_change`: the broker's confirmation event\n",
+    "draft": false,
+    "pull_request": 5359,
+    "label": "pwojcikdev:confirmation-observers-ledger-winner",
+    "created_at": "2026-12-13T01:32:38Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-13T06:56:28Z",
+    "run_id": null
+  },
+  {
     "hash": "1a4fb5cb43cbf4b69ff206cbdcb19c8415cd4341",
     "type": "commit",
     "author": "pwojcikdev",
@@ -10116,6 +10132,22 @@
     "docker_tag": "gr0v1ty/nano-node:2867b9b12af3b3d7a54a91a5083a232ca104cc43",
     "build_started_at": "2026-06-29T22:09:29Z",
     "run_id": "28405954825"
+  },
+  {
+    "hash": "287592253b846ecc631f33c57abaa143e0706a60",
+    "type": "pull_request",
+    "title": "Format wallet exports and backups outside the wallets mutex",
+    "author": "pwojcikdev",
+    "body": "Follow-up to #5346, which made every read of a wallet hold `wallets::mutex` for as long as it reads the store, so that a wallet cannot be destroyed under it.\n\n`wallet::serialize_json` (RPC `wallet_export`) and `wallet::write_backup` (the node's periodic backup of every wallet) are such reads, and they also built the JSON export and wrote the backup file while holding the mutex. For a wallet with many accounts that blocks every other wallet lookup, sends included, for the whole export.\n\nBoth exports now copy the wallet's entries under the mutex, then format and write from the copy:\n\n- `wallet::entries ()` copies every entry, the special ones included, under `wallets::mutex`, and returns `wallet_not_found` for a destroyed wallet. In that case both exports leave their output alone, as before.\n- `wallet_store::entries (transaction)` makes the copy, the static `wallet_store::serialize_json (entries, json)` formats one, and `wallet_store::write_backup (json, path)` now takes the finished JSON instead of a transaction. `wallet_store::serialize_json (transaction, json)` stays.\n- The export and the backup file are unchanged.\n\nMeasured on a release build with a wallet of 300,000 watch-only accounts (42 MB of JSON), three exports back to back while another thread keeps taking `wallets::mutex`:\n\n| | one export | longest wait for the mutex |\n|---|---|---|\n| `serialize_json` before | 790-960 ms | 2.0-2.4 s |\n| `serialize_json` after | 780-810 ms | 15-19 ms |\n| `write_backup` before | 840-860 ms | 2.5-2.6 s |\n| `write_backup` after | 810-870 ms | 17-18 ms |\n\nThe wait before is longer than one export because back-to-back exports take the mutex again before the waiting thread gets it, which is what `node::backup_wallet` does across several wallets. Copying the entries is what still runs under the mutex, about 15 ms for that wallet, the same as `wallet::accounts ()`.\n\nTests:\n\n- `wallets.export_formats_after_store_read`: `nano::test::hooked_wallets_backend` gains a hook that runs when a read transaction ends. At that point the export's string is still empty and the backup file does not exist; afterwards both hold every entry of the wallet with its key data as stored.\n- `wallet.entries`: the copy holds the special entries first, then every account the wallet lists, each equal to what the store keeps.\n- `wallets.destroyed_wallet_reads` and `wallets.destroy_waits_for_reads` cover `entries ()` along with the other reads.\n\n#5311 also changes `wallet_store::write_backup`; whichever of the two merges second takes the other's signature.\n\nNot included: refreshing the ledger transaction inside one account's receivable list during `wallet::search_receivable`, which waits on moving the receivable scan into a component of its own.\n",
+    "draft": false,
+    "pull_request": 5361,
+    "label": "pwojcikdev:wallet-export-outside-mutex",
+    "created_at": "2026-12-13T02:56:09Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-13T06:56:28Z",
+    "run_id": null
   },
   {
     "hash": "287c500c498823d5e7f4356bc62a1fb313410752",
@@ -13784,6 +13816,20 @@
     "docker_tag": "gr0v1ty/nano-node:373896e7b8d30440499b9a17cad97a5f73940ec4",
     "build_started_at": "2025-02-25T16:19:14Z",
     "run_id": "13525890477"
+  },
+  {
+    "hash": "3740099eb118f50c927dcf1cbf438b8398bac99a",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Give wallet errors an enum of their own and return wallet_result from more wallet operations (#5356)\n\n* Drop the _a suffixes from the wallet classes' parameters\n\nThe member functions of wallet_store, wallet and wallets name their\nparameters as the header declares them, without the _a suffix, and so\ndo the RPC handler's wallet helpers and the Qt wallet's add_wallet.\nConstructors keep the suffix, which tells a parameter from the member\nit initializes.\n\nA parameter that would hide a name its function still uses is named\nafter what it holds: the store's password member holds the live\npassword key, so rekey takes new_password and attempt_password a\ncandidate, and queue_wallet_action, whose next parameter names the\nwallet type, takes the target wallet. In representative_set the local\nthat was rep becomes key, so that the parameter can be rep as\ndeclared, and the comment above work_update_impl, which named its\nparameter and repeated the header, is gone.\n\n* Comment the steps of the wallet's key, password and work functions\n\nThe functions around the wallet_result rework get comments for the\nsteps a reader has to stop at: how unlock checks the wallet key, what\nrekey changes and what attempt_password requires, how fetch gets the\nkey of each kind of entry, which block a receive makes, when\nprecached work is generated, and when a queued wallet action is\ncancelled. Two comments lose their trailing period, and the one in\nserialize_json says what it exports.\n\n* Name the wallet's result and value types through class aliases\n\nwallet_store and wallet declare result<T> for\nnano::wallet::wallet_result<T>, and the store declares value for\nnano::wallet::wallet_value, so that their declarations read\nresult<void> erase (...) and value entry_get_raw (...). The definitions\nof the functions that return a result use a trailing return type, where\nthe alias is in scope; a leading result there would name nano::result.\n\nThe nested types of wallet_store lose their nano::wallet::wallet_store\nprefix in its own declarations, and the calls to to_error_code leave\nthe namespace to argument-dependent lookup.\n\n* Give the wallet's errors an enum of their own\n\nnano::error_wallet joins the other error code families and takes the\nwallet's codes out of error_common: account_not_found (so far\naccount_not_found_wallet), account_watch_only, wallet_create_failed,\nwallet_lmdb_max_dbs, wallet_locked and wallet_not_found. Their messages\nare unchanged, so RPC and the CLI answer with the same text.\n\nIt is also the error type of wallet_result, which makes the reason of a\nfailed wallet operation an error code already: a handler assigns\nresult.error () and a success reads as no error. wallet_error, which\nlisted the same reasons a second time, and to_error_code, which mapped\none list to the other, are gone.\n\n* Return a wallet_result from fetching a wallet key\n\nwallet_store::fetch and wallet::fetch_prv return the key or the\nnano::error_wallet reason there is none, in place of a nano::result\nthat could hold any error. The reasons are the ones they reported\nbefore. Key data that does not yield the account's key gets a wallet\ncode of its own, bad_private_key, with the text of the common code that\nkey parsing keeps using.\n\n* Return a wallet_result from moving and importing wallet accounts\n\nwallet_store::move, wallet_store::import and wallet::move_accounts\nreturn a wallet_result in place of a bare std::error_code, which read\nas true when the operation had failed. The reasons are unchanged, and\naccount_move still answers moved: 0 for an account the source cannot\nsign for and an error for a locked wallet.\n\n* Return a wallet_result from adding watch-only wallet accounts\n\nwallet_store::insert_watch and wallet::insert_watch return a\nwallet_result in place of a bool that was true on failure, and\nwallet::insert_watch_accounts in place of a bare std::error_code. A key\nin the range of the wallet's own entries is refused with a wallet code\nof its own, bad_public_key, with the text of the common code that key\nparsing keeps using.\n\nwallet_add_watch answers from that result and no longer checks the\nlock itself, which insert_watch_accounts already does.\n\n* Return a wallet_result from changing a wallet password\n\nwallet_store::rekey and wallet::rekey return a wallet_result in place\nof a bool that was true on failure. password_change answers from it\nand no longer checks the lock first, so a locked wallet gets the same\n\"Wallet is locked\" from the operation itself.\n\nThe Qt password dialog reported the password as changed whatever rekey\nreturned. It now shows the wallet as locked when the change is refused.\n\n* Return a wallet_result from entering a wallet password\n\nwallet_store::attempt_password and wallet::enter_password return a\nwallet_result in place of a bool that was true on failure. A password\nthat does not unlock the wallet is reported as invalid_password, a new\nwallet code. Every caller reads the result the other way round now:\nthe CLI commands that take --password, the Qt unlock dialog, the\npassword_enter handler, which still answers valid: 0 or 1, and the\nJSON import.\n\nNew tests pin both sides of the callers that would have compiled with\neither meaning: cli.wallet_password runs each command with a wrong and\nwith the right password, and rpc.wallet_password_enter_invalid checks\nthe answer for a wrong one.\n\n* Return a wallet_result from importing a wallet export\n\nwallet::import returns a wallet_result in place of a bool that was true\non failure, so a caller can tell why an import failed: the wallet is\nlocked, the password does not unlock the export, an entry of the export\ncannot be read, or the export is no wallet at all, which is reported as\nwallet_import_failed, a new wallet code.\n\nThe wallet_import CLI command and the Qt import dialog read the result\nthe other way round now. The CLI systest also imports a file that is no\nexport, and the Qt import test checks that the dialog took the import\nas done.\n\n* Map the zero value of an error code enum to no error\n\nmake_error_code of a registered error enum returns the default\nstd::error_code for the value zero, which no family defines. A\nvalue-initialized enum, such as the error of a successful\nwallet_result, converted to a code that read as false but carried the\nenum's category, so it did not compare equal to std::error_code{}.",
+    "pull_request": "5356",
+    "created_at": "2026-12-13T00:57:42Z",
+    "landed_at": "2026-12-13T00:57:42Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-13T06:56:28Z",
+    "run_id": null
   },
   {
     "hash": "37482cf51c3f81a36d2286f998a0a5fc3ee316ab",
@@ -42057,6 +42103,22 @@
     "docker_tag": "gr0v1ty/nano-node:a6da6b8b0936e8f84361413bd685468a13558f33"
   },
   {
+    "hash": "a6f3c7694078efce03b390ea8c70a5d8e3f8e03a",
+    "type": "pull_request",
+    "title": "Return wallet_result from wallet account, seed, work, receivable and representative operations",
+    "author": "pwojcikdev",
+    "body": "Continues #5356. The wallet operations that still returned a `nano::result`, a `nano::error`, a `bool` or nothing return a `wallet_result`, and `nano::result` leaves the wallet.\n\n- From `nano::result`: `insert_adhoc`, both `deterministic_insert` overloads, `get_seed`, `change_seed`, `get_work` and `open_configured_wallet`. The Qt wallet's `add_wallet` and `select_wallet` returned a `nano::error` that read as true on failure. `wallet.hpp` no longer includes `nano/lib/result.hpp`.\n- From a `bool` or nothing: `search_receivable` on `wallet` and on `wallets`, `set_representative`, `deterministic_restore` and `wallets::destroy`. `wallets` gets the `result<T>` alias the other two wallet classes have.\n- `wallet_store::work_get` returned an optional that `wallet::get_work` turned into \"account not found\". It returns the work of any account the wallet holds, or `account_not_found`, and no longer looks at the kind of entry: that test was how a missing entry used to be recognised. `work_put` keeps refusing an account the wallet only watches.\n- `work_get`, `work_put` and `fetch` find the account's entry through one lookup, which tells an account the wallet does not hold, or one of its own special entries, from an account it holds without a key. `fetch` reports the second as `account_watch_only`.\n\nWhat changes for callers:\n\n- `work_get` answers zero work for a watched account, where it answered \"Account not found in wallet\".\n- `send`, `sign`, `block_create` and block creation in the Qt wallet answer \"Account is watch-only\" for a watched account, where they answered \"Account not found in wallet\".\n- `sign` and `block_create` for an account number in the range of the wallet's own entries answer \"Account not found in wallet\" instead of \"Bad private key\".\n- `wallet_change_seed` and `wallet_create` answered \"Wallet is locked\" for any failure of the seed change, and `wallet_representative_set` answered `set: 1` whatever happened. They answer with the operation's reason, which differs only for a wallet destroyed during the request: \"Wallet not found\".\n- `wallets::search_receivable` reported an id no wallet has as a search that had started. It is refused as not found.\n- `--wallet_decrypt_unsafe` took a watched account for a failure: it exited with an error, and a debug build stopped at an assertion. It lists the account as watch-only.\n\nThe callers of `search_receivable` and of the two Qt functions read the result the other way round, and the old spelling would still have compiled. Each of those branches is covered for both outcomes.\n\nNew tests: `wallet_store.work_get`, `wallet_store.fetch_unavailable`, `wallet.search_receivable_locked`, `wallet.deterministic_restore_locked`, `wallets.destroy_unknown`, `cli.wallet_decrypt_unsafe_keyless_accounts`, `rpc.wallet_seed_locked`, `rpc.work_get_watch_only`, `rpc.sign_watch_only`, `rpc.search_receivable_started`, `rpc.wallet_representative_set_locked` and the systest `cli_wallet_representative.sh` for a CLI command that had none.\n\nStill on their old shapes: the block actions with their sync and async wrappers, and creating a wallet. Both need reasons of their own first.\n",
+    "draft": false,
+    "pull_request": 5358,
+    "label": "pwojcikdev:wallet-result-operations",
+    "created_at": "2026-12-13T01:27:48Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-13T06:56:28Z",
+    "run_id": null
+  },
+  {
     "hash": "a702e6eb008ef4e6653ae2977615bec2cc0b71d1",
     "type": "pull_request",
     "pull_request": 4462,
@@ -44679,6 +44741,22 @@
     "run_id": "14602512112"
   },
   {
+    "hash": "b158ac4150271f361e6c87b8052802a79d0bd58b",
+    "type": "pull_request",
+    "title": "Add handshake and idle timeouts to sessions",
+    "author": "pwojcikdev",
+    "body": "Builds on #5357: its two commits come first here, and only the last commit is new.\n\nSessions had no time limits. A connection that never finished its upgrade, a client that never answered a close the server started, and a client that vanished without closing its connection all kept their session, and for the last one the node kept queuing notifications it could not deliver.\n\nTwo new settings in `[node.websocket]` bound them through Beast's timeout option:\n- `handshake_timeout` (30 s) limits the upgrade and a close the server starts.\n- `idle_timeout` (60 s) closes a session that receives nothing for that long. Halfway through, the server pings the client, and any reply, which standard clients send automatically, keeps the session open. The pings also keep quiet sessions open behind proxies that drop connections idle for 60 s.\n\nZero disables either one. With the close limit disabled, the idle timer is cancelled before the close, so that it cannot end the close either.\n\nTwo limits come from Beast's timers: the close timer only starts once a write already in progress has finished, and a close the client starts is bounded by the idle timeout rather than the handshake timeout. Both only matter when the server stops while the node keeps running.\n\nNew tests `upgrade_timeout`, `idle_timeout_unanswered`, `idle_timeout_answered`, `close_timeout` and `close_without_timeout` run with the timeouts shortened per node, and the TOML config tests cover the new keys.\n",
+    "draft": false,
+    "pull_request": 5360,
+    "label": "pwojcikdev:session-timeouts",
+    "created_at": "2026-12-13T02:20:58Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-13T06:56:28Z",
+    "run_id": null
+  },
+  {
     "hash": "b16ea88cca4e0b927b17cb5f104ae0f1aaa648ca",
     "type": "pull_request",
     "title": "Match every processed block with the election running for its root",
@@ -46825,6 +46903,22 @@
     "build_status": "pass",
     "docker_tag": "gr0v1ty/nano-node:baabcca4260566d02815106f4d625f4771cca3df",
     "landed_at": "2023-02-02T15:14:26Z"
+  },
+  {
+    "hash": "bab10c13a2bc04969360dd0db700c78e3177730b",
+    "type": "pull_request",
+    "title": "Reject malformed block lists in asc_pull_ack",
+    "author": "pwojcikdev",
+    "body": "`asc_pull_ack::blocks_payload::deserialize` ended the block list at the first entry `deserialize_block` returned null for. That covers the `not_a_block` terminator, but also every entry that fails to parse: a block cut short, a type byte that names no block, or a list that stops without a terminator. Such a response parsed as a shorter list, while the frontiers, topo index and blocks random request parsers reject a list cut short.\n\nThe parser now reads each type byte itself, ends the list only at `not_a_block` and fails the response on a block that does not parse. Like the blocks random request parser, it reads one type byte past the last block it keeps, so a full response of `max_blocks` blocks still needs its terminator and blocks past the limit stay unread. Every node that sends `asc_pull_ack` has written the terminator since the message was introduced in #3975, so their responses parse as before.\n\n`asc_pull_ack_blocks_cut` and the block list case in `truncated`, which pinned the old behaviour, now expect rejection. New tests cover a response over the limit, a full response with and without its terminator, a terminator inside the list, and type bytes that name no block.\n",
+    "draft": false,
+    "pull_request": 5332,
+    "label": "pwojcikdev:asc-pull-ack-block-list",
+    "created_at": "2026-12-05T03:17:43Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-13T06:56:28Z",
+    "run_id": null
   },
   {
     "hash": "bab93197c6a3ed242cd7cc89e0196b87ddbbbb79",
@@ -50761,6 +50855,22 @@
     "landed_at": "2026-01-22T15:20:42Z"
   },
   {
+    "hash": "cc462f1eb01347f3d62fac2c208c9c6bc1ab9b91",
+    "type": "pull_request",
+    "title": "Close sessions asynchronously when the node stops",
+    "author": "pwojcikdev",
+    "body": "Stopping the server closed each session with Beast's synchronous close on an io thread. That close sends the close frame and then reads until the client's reply arrives, with no time limit, while the session's own asynchronous read is still pending on the same stream. A client that never answered, or whose reply the pending read took first, held that io thread, and `node::stop` waited for it when joining the io threads. The close could also start while a client's upgrade was still in progress, writing a close frame into the HTTP exchange.\n\nSessions now start and complete their upgrade on their strand. On stop, an open session begins Beast's asynchronous close, which Beast coordinates with the pending read and with any write in progress, and a session whose upgrade has not completed has its connection dropped instead. Once the close has begun, nothing more is written.\n\nThe listener's stop, its accept loop and its port lookup now use the acceptor under the listener's mutex, so the acceptor is no longer closed while the next accept is starting, and a connection accepted as the listener stops is dropped instead of becoming a session that nothing closes.\n\nNew tests: `stop_with_unresponsive_client` stops the node while a subscribed client never answers the close, `stop_during_upgrade` stops the server while a connection is still waiting for its upgrade, and `stop_closes_sessions` checks that a client receives the close with its reason and that the session ends. The fake client gains `available ()` and `await_close ()` for them.\n",
+    "draft": false,
+    "pull_request": 5357,
+    "label": "pwojcikdev:session-close-on-stop",
+    "created_at": "2026-12-13T01:25:15Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-13T06:56:28Z",
+    "run_id": null
+  },
+  {
     "hash": "cc50969f9fe62b91791ee1efa0726cfccb84c270",
     "type": "pull_request",
     "title": "Report preconfigured peer connect failures",
@@ -51948,6 +52058,22 @@
     "built_at": "2023-05-24T12:55:05Z",
     "build_status": "pass",
     "docker_tag": "gr0v1ty/nano-node:d05fee7addef2577481a96f0b6a3b7e99b94953a"
+  },
+  {
+    "hash": "d0643eb87261807168cd25c34b0d306a47cbd23e",
+    "type": "pull_request",
+    "title": "End a session when a write fails and queue acks ahead of notifications",
+    "author": "pwojcikdev",
+    "body": "Builds on #5360 (which carries #5357) and includes their commits until they merge; the last four commits are new.\n\nA session sends its queued messages one at a time, each write starting the next once it succeeds. After a failed write the messages behind it stayed queued with no write in progress, so later messages were queued but never sent while the session stayed subscribed. A failed write now ends the session: it stops writing and closes the connection, which ends its pending read.\n\nThe ack of a subscribe or update was queued only after the session released its subscriptions lock, so a confirmation broadcast in between could be queued ahead of it, and a client could receive a subscription's first notification before the ack. The session now holds the lock until the ack is queued, so the ack goes out ahead of every message the change lets through.\n\nThe test client reads more carefully too: `get_response` reads a whole message even when it takes several reads, such as one larger than 1536 bytes, and closes the connection when a read is still pending at its deadline, and `await_ack` waits within a deadline and returns whether the message was an ack, which every test now checks.\n\nTests:\n- `failed_write_ends_session` stops the server's side of a connection from sending while it still receives, and checks that the failed write ends the session.\n- `subscribe_ack_precedes_confirmations` broadcasts confirmations while new clients subscribe, and checks that each client receives its ack first and a confirmation after it.\n",
+    "draft": false,
+    "pull_request": 5363,
+    "label": "pwojcikdev:session-failed-write-ack-order",
+    "created_at": "2026-12-13T04:33:07Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-13T06:56:28Z",
+    "run_id": null
   },
   {
     "hash": "d0888547e50721a39fe7fd96453e358f61101450",
@@ -53657,6 +53783,22 @@
     "built_at": "2023-03-15T09:49:13Z",
     "build_status": "fail",
     "docker_tag": ""
+  },
+  {
+    "hash": "d7a7498541e88ca58651681927d1de0a1fdfbd73",
+    "type": "pull_request",
+    "title": "Log wallet status in the monitor and at startup, and pace the monitor's disk space lines",
+    "author": "pwojcikdev",
+    "body": "The monitor and the node's startup now report the wallets, and the monitor's disk space lines no longer repeat every minute.\n\n**Monitor**\n- The ledger disk space line is logged once an hour, and the low-space and unknown-space warnings at most every five minutes. The critically-low warning still logs every cycle.\n- Once an hour it logs a wallets line, e.g. `Wallets: 2 (locked: 1) | accounts: 1234 | representatives: 2 (unlocked: 1)`. The representatives part appears with voting enabled, once a refresh of the local representatives has counted them.\n\n**Startup**\n- The wallets log each wallet's account count as they load: `Wallet: <id> (accounts: N)`.\n- The local representatives are logged once the first reps scan has found them. The node used to log them from its constructor, before any scan had run, so it never listed any and always reported `local representatives: 0` with voting enabled. The warning about voting with more than one representative now counts only the representatives whose keys are unlocked, leaving out watch-only ones.\n- With voting disabled no reps scan runs, so the warning about representatives found while voting is disabled still cannot fire. How the wallets find their representatives at startup is left for the wallet refactoring.\n\n**How it works**\n- `wallets_backend::entry_count` reads a wallet table's entry count from `mdb_stat` without iterating it. `wallet_store::account_count` subtracts the special slots the wallet holds, since a wallet imported from an old export may lack some of them.\n- `wallets::summary ()` counts the wallets, the locked ones and the accounts under one hold of the wallets mutex. The representative counts come from `refresh_reps ()`, which publishes the total and the unlocked ones together once a whole refresh is done, counting as unlocked only keys whose account is in the same refresh's index. A summary therefore never pairs a rebuilt index with an older key cache, and has no representative counts before the first refresh.\n- `paced_logger` gets lazy forms for lines whose arguments take work to compute. Called without a format string it returns a `nano::log::line` that is empty when the pace holds the line back, to check and format in place: `if (auto line = logger.paced (1h).info (type)) { line.format (...); }`. Called with a callback it runs the callback only when the line goes out. The monitor gathers the wallets summary this way, so it is computed only when its line goes out.\n- The paced handle and its lines borrow the logger, so `logger::paced ()` and `logger::throttled ()` can no longer be called on a temporary logger.\n- `nano::logger::set_level` sets a log type's level on one logger only. The logging tests use it on a logger of their own instead of reinitializing the process-wide logging config and restoring it after, `log_site.due_holds_back` included.\n\n**Tests**\n- New: `log_site.lazy_line_holds_back`, `log_site.lazy_callback_holds_back`, `log_site.lazy_levels` (both lazy forms of every level against a logger at each level), `wallets_backend.entry_count`, `wallet_store.account_count` and `wallets.summary`.\n- `wallets.destroy_waits_for_reads` now also covers `wallets::summary ()`.\n",
+    "draft": false,
+    "pull_request": 5362,
+    "label": "pwojcikdev:monitor-wallet-logging",
+    "created_at": "2026-12-13T03:16:50Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-13T06:56:28Z",
+    "run_id": null
   },
   {
     "hash": "d7aabcbee868ca19efee5f02113ede3597d09566",
