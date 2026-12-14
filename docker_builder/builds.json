@@ -13578,6 +13578,20 @@
     "landed_at": "2024-05-23T21:51:21Z"
   },
   {
+    "hash": "361683ca36136e4e3b5769e9d4ce09c271442a0c",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Add handshake and idle timeouts to sessions (#5360)\n\nSessions had no time limits. A connection that never finished its\nupgrade, a client that never answered a close the server started, and\na client that vanished without closing its connection all kept their\nsession, and for the last one the node kept queuing notifications it\ncould not deliver.\n\nTwo [node.websocket] settings now bound them through Beast's timeout\noption. handshake_timeout (30 s) limits the upgrade and a close the\nserver starts. idle_timeout (60 s) closes a session that receives\nnothing for that long, pinging the client halfway so that any reply\nkeeps the session open. Zero disables either one; with the close limit\ndisabled, the idle timer is cancelled before the close so that it\ncannot end the close either.",
+    "pull_request": "5360",
+    "created_at": "2026-12-14T03:29:10Z",
+    "landed_at": "2026-12-14T03:29:10Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-14T10:09:00Z",
+    "run_id": null
+  },
+  {
     "hash": "3621a9cb81d065fa10a5a78e0f66480561cba7dd",
     "type": "pull_request",
     "title": "Deliver forks that arrive while their election is starting",
@@ -20321,6 +20335,22 @@
     "landed_at": "2024-05-18T11:56:49Z"
   },
   {
+    "hash": "5119c8ecff795abf752bb8476ffed03d560e14e8",
+    "type": "pull_request",
+    "title": "Log wallet status in the monitor and at startup, and pace the monitor's disk space lines",
+    "author": "pwojcikdev",
+    "body": "The monitor and the node's startup now report the wallets, and the monitor's disk space lines no longer repeat every minute.\n\n**Monitor**\n- The ledger disk space line is logged once an hour, and the low-space and unknown-space warnings at most every five minutes. The critically-low warning still logs every cycle.\n- Once an hour it logs a wallets line, e.g. `Wallets: 2 (locked: 1) | accounts: 1234 | representatives: 2 (unlocked: 1)`. The representatives part appears with voting enabled, once a refresh of the local representatives has counted them.\n\n**Startup**\n- The wallets log each wallet's account count as they load: `Wallet: <id> (accounts: N)`.\n- The local representatives are logged once the first reps scan has found them. The node used to log them from its constructor, before any scan had run, so it never listed any and always reported `local representatives: 0` with voting enabled. The warning about voting with more than one representative now counts only the representatives whose keys are unlocked, leaving out watch-only ones.\n- With voting disabled no reps scan runs, so the warning about representatives found while voting is disabled still cannot fire. How the wallets find their representatives at startup is left for the wallet refactoring.\n\n**How it works**\n- `wallets_backend::entry_count` reads a wallet table's entry count from `mdb_stat` without iterating it. `wallet_store::account_count` subtracts the special slots the wallet holds, since a wallet imported from an old export may lack some of them.\n- `wallets::summary ()` counts the wallets, the locked ones and the accounts under one hold of the wallets mutex. The representative counts come from `refresh_reps ()`, which publishes the total and the unlocked ones together once a whole refresh is done, counting as unlocked only keys whose account is in the same refresh's index. A summary therefore never pairs a rebuilt index with an older key cache, and has no representative counts before the first refresh.\n- `paced_logger` gets lazy forms for lines whose arguments take work to compute. Called without a format string it returns a `nano::log::line` that is empty when the pace holds the line back, to check and format in place: `if (auto line = logger.paced (1h).info (type)) { line.format (...); }`. Called with a callback it runs the callback only when the line goes out. The monitor gathers the wallets summary this way, so it is computed only when its line goes out.\n- The paced handle and its lines borrow the logger, so `logger::paced ()` and `logger::throttled ()` can no longer be called on a temporary logger.\n- `nano::logger::set_level` sets a log type's level on one logger only. The logging tests use it on a logger of their own instead of reinitializing the process-wide logging config and restoring it after, `log_site.due_holds_back` included.\n\n**Tests**\n- New: `log_site.lazy_line_holds_back`, `log_site.lazy_callback_holds_back`, `log_site.lazy_levels` (both lazy forms of every level against a logger at each level), `wallets_backend.entry_count`, `wallet_store.account_count` and `wallets.summary`.\n- `wallets.destroy_waits_for_reads` now also covers `wallets::summary ()`.\n",
+    "draft": false,
+    "pull_request": 5362,
+    "label": "pwojcikdev:monitor-wallet-logging",
+    "created_at": "2026-12-13T03:16:50Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-14T10:09:00Z",
+    "run_id": null
+  },
+  {
     "hash": "513e856259466ec70e6e47f03bf6992b8b232e1e",
     "type": "pull_request",
     "title": "Immediately abort legacy bootstrap connections",
@@ -23302,6 +23332,22 @@
     "build_status": "pass",
     "docker_tag": "gr0v1ty/nano-node:5cd0355297a78a16868a67b3a707a889362ce872",
     "landed_at": "2023-10-17T14:43:39Z"
+  },
+  {
+    "hash": "5d05775fe305d2079dde496a895f9332128dfe3d",
+    "type": "pull_request",
+    "title": "Give block_confirmed observers the ledger copy of the winner",
+    "author": "pwojcikdev",
+    "body": "An election's winner can be a copy of its block without sideband, such as one taken from the fork cache. A block confirmed by its own election was reported with that copy as `status.winner`, while the websocket server, the HTTP callbacks and the IPC broker read the winner's sideband for the state subtype, the linked account, the sideband info and the account of a state block. `active_elections::notify_observers` already read the ledger copy for the account, amount and send/epoch flags it reports.\n\n`active_elections::block_cemented` now puts the cemented block in the status as its winner: the copy the cementing set read from the ledger, with its sideband and its hash already computed, so observers on other threads only read it. The tally, counts and timing of the election's status are unchanged.\n\nThe new tests confirm a block whose election holds the fork cache copy and check what each consumer receives:\n\n- `active_elections.block_confirmed_ledger_winner`: the observer payload\n- `websocket.confirmation_fork_cache_send` and `websocket.confirmation_fork_cache_change`: the confirmation message with the block, linked account and sideband, for a send and a change\n- `http_callbacks.confirmation_fork_cache_change`, in a new suite file: the callback body\n- `ipc.confirmation_fork_cache_change`: the broker's confirmation event\n",
+    "draft": false,
+    "pull_request": 5359,
+    "label": "pwojcikdev:confirmation-observers-ledger-winner",
+    "created_at": "2026-12-13T01:32:38Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-14T10:09:00Z",
+    "run_id": null
   },
   {
     "hash": "5d1061119be3422588e58141077be1fc0d2ae2d5",
@@ -31815,6 +31861,20 @@
     "build_started_at": "2024-12-22T20:34:49Z",
     "run_id": "12457927993",
     "landed_at": "2024-11-18T23:25:31Z"
+  },
+  {
+    "hash": "7dc612d0c84f1a4713e9d77deb37a6936cfb3db2",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Format wallet exports and backups outside the wallets mutex (#5361)\n\nwallet::serialize_json and wallet::write_backup read the store under\nwallets::mutex, as every read of a wallet does, and until now they also\nturned the entries into JSON and wrote the backup file there. For a\nwallet with many accounts every other wallet lookup waits for as long\nas that takes.\n\nBoth now copy the entries under the mutex and format and write from the\ncopy. wallet::entries returns that copy, or wallet_not_found for a\ndestroyed wallet, in which case both exports leave their output alone.\nThe formatting is a static wallet_store::serialize_json over the\nentries, and wallet_store::write_backup takes the finished JSON instead\nof a transaction.\n\nThe hooked wallets backend gains a hook that runs when a read\ntransaction ends. wallets.export_formats_after_store_read uses it to\ncheck that nothing has been formatted or written by then, and compares\nthe export with the wallet's entries; with the formatting back under\nthe transaction it fails. wallet.entries compares the copy with the\nstore.",
+    "pull_request": "5361",
+    "created_at": "2026-12-14T03:26:44Z",
+    "landed_at": "2026-12-14T03:26:44Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-14T10:09:00Z",
+    "run_id": null
   },
   {
     "hash": "7dc7fecb9939f12d8abee8bcf833b12fe0ccef2d",
@@ -46152,6 +46212,22 @@
     "docker_tag": "gr0v1ty/nano-node:b6fe35d4061776f02785039f8f0c22c3f62c940e",
     "build_started_at": "2026-06-29T01:36:55Z",
     "run_id": "28343254945"
+  },
+  {
+    "hash": "b7031b0848b8c4eef3181ec231996b2ffc196c54",
+    "type": "pull_request",
+    "title": "End a session when a write fails and queue acks ahead of notifications",
+    "author": "pwojcikdev",
+    "body": "A session sends its queued messages one at a time, each write starting the next once it succeeds. After a failed write the messages behind it stayed queued with no write in progress, so later messages were queued but never sent while the session stayed subscribed. A failed write now ends the session: it stops writing and closes the connection, which ends its pending read.\n\nThe ack of a subscribe or update was queued only after the session released its subscriptions lock, so a confirmation broadcast in between could be queued ahead of it, and a client could receive a subscription's first notification before the ack. The session now holds the lock until the ack is queued, so the ack goes out ahead of every message the change lets through.\n\nThe test client reads more carefully too: `get_response` reads a whole message even when it takes several reads, such as one larger than 1536 bytes, and closes the connection when a read is still pending at its deadline, and `await_ack` waits within a deadline and returns whether the message was an ack, which every test now checks.\n\nTests:\n- `failed_write_ends_session` stops the server's side of a connection from sending while it still receives, and checks that the failed write ends the session.\n- `subscribe_ack_precedes_confirmations` broadcasts confirmations while new clients subscribe, and checks that each client receives its ack first and a confirmation after it.\n\n",
+    "draft": false,
+    "pull_request": 5363,
+    "label": "pwojcikdev:session-failed-write-ack-order",
+    "created_at": "2026-12-13T04:33:07Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-14T10:09:00Z",
+    "run_id": null
   },
   {
     "hash": "b708b5409808b3650f6d076624fc2cc277ee4e01",
