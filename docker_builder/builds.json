@@ -659,6 +659,22 @@
     "run_id": "23150847813"
   },
   {
+    "hash": "0333d7bbbf05f8d5e1a37cfc0aca362dddd6d57c",
+    "type": "pull_request",
+    "title": "End a session when a write fails and queue acks ahead of notifications",
+    "author": "pwojcikdev",
+    "body": "A session sends its queued messages one at a time, each write starting the next once it succeeds. After a failed write the messages behind it stayed queued with no write in progress, so later messages were queued but never sent while the session stayed subscribed. A failed write now ends the session: it stops writing and closes the connection, which ends its pending read.\n\nThe ack of a subscribe or update was queued only after the session released its subscriptions lock, so a confirmation broadcast in between could be queued ahead of it, and a client could receive a subscription's first notification before the ack. The session now holds the lock until the ack is queued, so the ack goes out ahead of every message the change lets through.\n\nThe test client reads more carefully too: `get_response` reads a whole message even when it takes several reads, such as one larger than 1536 bytes, and closes the connection when a read is still pending at its deadline, and `await_ack` waits within a deadline and returns whether the message was an ack, which every test now checks.\n\nTests:\n- `failed_write_ends_session` stops the server's side of a connection from sending while it still receives, and checks that the failed write ends the session.\n- `subscribe_ack_precedes_confirmations` broadcasts confirmations while new clients subscribe, and checks that each client receives its ack first and a confirmation after it.\n\n",
+    "draft": false,
+    "pull_request": 5363,
+    "label": "pwojcikdev:session-failed-write-ack-order",
+    "created_at": "2026-12-13T04:33:07Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-15T07:36:24Z",
+    "run_id": null
+  },
+  {
     "hash": "03467cd1bb4a4c95a7f1c61e8bc704630eeb9721",
     "type": "pull_request",
     "title": "Fix `TEST (rpc, bootstrap_status)`",
@@ -8155,6 +8171,20 @@
     "run_id": "21381236710"
   },
   {
+    "hash": "20063997760a91fc81de5dfcc8dbb5a98f4d17e1",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Log wallet status in the monitor and at startup, and pace the monitor's disk space lines (#5362)\n\n* Pace the monitor's ledger disk space logs\n\nThe monitor logged the ledger disk space line, the low-space warning\nand the unknown-space warning every cycle, once a minute by default.\nLog the disk space line once an hour and the two warnings once every\nfive minutes; the critically-low warning still logs every cycle.\n\n* Let a logger set the level it logs a type from\n\nThe pacing test reinitialized the process-wide logging config to log\nits types at levels it could test, and put the test defaults back\nafter. nano::logger::set_level sets a type's level on one logger only,\nso the test sets it on its own logger and leaves the config alone.\n\n* Add lazy paced logging calls that compute a line only when it goes out\n\nA paced line paid for computing its arguments even when its pace held\nthe line back. paced_logger gets two lazy forms at every level, for a\nline whose arguments take work to compute.\n\nCalled without a format string, it returns a nano::log::line that is\nempty when the line is held back, to check and format in place:\n\n    if (auto line = logger.paced (1h).info (type))\n    {\n        line.format (...);\n    }\n\nCalled with a callback, it runs the callback only when the line goes\nout and hands it the line to format.\n\nThe handle and its lines borrow the logger, so logger::paced () and\nlogger::throttled () now refuse a temporary logger.\n\n* Count wallet accounts without reading them and summarize the wallets\n\nwallets_backend gets entry_count, which LMDB answers from mdb_stat\nwithout iterating the wallet's table. wallet_store::account_count\nsubtracts the special slots the wallet holds, since a wallet imported\nfrom an old export may lack some of them, and the wallets log each\nwallet's account count when they load.\n\nwallets::summary () counts the wallets, the locked ones among them and\nthe accounts across them under one hold of the wallets mutex. It reads\nevery wallet, so destroy_waits_for_reads covers it too. The local\nrepresentatives, with the unlocked ones apart, come from counts that\nrefresh_reps () publishes once a whole refresh is done, so a summary\nnever pairs a rebuilt index with the key cache from before it. There\nare none before the first refresh, and none with voting disabled,\nwhere no keys are cached to count the unlocked ones.\n\n* Log a summary of the wallets in the monitor once an hour\n\nThe monitor logs the wallets, the locked ones among them and the\naccounts across them once an hour. With voting enabled, once a refresh\nhas counted them, it also logs the local representatives and the\nunlocked ones among them; with voting disabled it says so instead. The\nsummary is gathered only when its line goes out.\n\n* Log the local representatives once the first reps scan has found them\n\nThe node logged the local representatives from its constructor, before\nany reps scan had run, so it found none and the count it reported with\nvoting enabled was always zero. The wallets now log the representatives\ntheir first scan finds, every one of them, and warn when more than one\nof them can vote, and the node only says that voting is enabled.\n\nWith voting disabled no scan runs, so the warning about representatives\nfound while voting is disabled still cannot fire.",
+    "pull_request": "5362",
+    "created_at": "2026-12-14T22:06:07Z",
+    "landed_at": "2026-12-14T22:06:07Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-15T07:36:24Z",
+    "run_id": null
+  },
+  {
     "hash": "200a88787c8272a04702d45b908819f96b5765df",
     "type": "commit",
     "author": "pwojcikdev",
@@ -10281,6 +10311,22 @@
     "build_status": "building",
     "docker_tag": null,
     "build_started_at": "2024-10-25T16:50:38Z",
+    "run_id": null
+  },
+  {
+    "hash": "28d71d232e84991eabc96fb9e3462da795230317",
+    "type": "pull_request",
+    "title": "Take block_confirm's send and epoch flags from the block's sideband",
+    "author": "pwojcikdev",
+    "body": "For a block that is already cemented, the `block_confirm` RPC builds the confirmation itself and notifies the `block_confirmed` observers. It set `is_state_send` and `is_state_epoch` only when `ledger.any.block_amount` returned a value, which needs the block's predecessor. On a pruned node where the predecessor has been pruned, both flags stayed false, and the websocket server, the HTTP callbacks and the IPC broker reported a send or an epoch block as a receive.\n\nThe flags now come from the block's sideband, the way `active_elections::notify_observers` derives them; the block is read from the ledger, so it has one. An amount that cannot be computed is still reported as zero.\n\nNew tests in `rpc_test`: `block_confirm_pruned_send` and `block_confirm_pruned_epoch` call `block_confirm` on a cemented send and on an epoch block whose predecessor was pruned, and check the flags, account and amount the observers receive; `block_confirm_legacy_send` checks that a legacy send is not reported as a state send.\n",
+    "draft": false,
+    "pull_request": 5368,
+    "label": "pwojcikdev:block-confirm-pruned-flags",
+    "created_at": "2026-12-14T22:53:17Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-15T07:36:24Z",
     "run_id": null
   },
   {
@@ -16133,6 +16179,20 @@
     "built_at": "2023-09-20T02:56:29Z",
     "build_status": "fail",
     "docker_tag": ""
+  },
+  {
+    "hash": "40d0e678e7c7921480513efd615cbc33b80e7c86",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Fail node start on a listen error and pause after failed accepts (#5367)\n\n* Bind the listener when the node starts it\n\nThe listener bound its port when it was built, and when the bind or\nlisten failed it logged the error but kept its socket open. Starting\nit then began accepting on that socket. An accept on a socket that is\nnot listening fails at once, and a failed accept started the next one\nstraight away, so an io thread spun on that error and logged every\nfailure for as long as the node ran. Binding at construction also made\ncommands that build a node without starting it hold the port for as\nlong as they ran.\n\nThe listener now binds when it runs, and a failure to listen fails\nnode startup, as a taken peering port does. A listener stopped before\nit runs stays closed. It logs the endpoint once it listens, and the\nendpoint it could not listen on when it fails.\n\n* Log listen attempts the same way in the TCP listener\n\nBoth listeners now log \"Listening for incoming <kind> connections on:\n<endpoint>\" once they listen and \"Failed to listen for incoming <kind>\nconnections on: <endpoint> (<error>)\" when they cannot. The TCP\nlistener's failure line names the endpoint it tried rather than only\nits port.\n\n* Wait before accepting again after a failed accept\n\nA failed accept started the next one straight away, so an error that\nlasts, such as running out of file descriptors, made the listener spin\non it and log every failure. The listener now waits before it accepts\nagain, 100 ms unless [node.websocket] accept_retry_delay sets another\ndelay, and stopping it ends the wait. Failed accepts are counted under\na new websocket stat type.\n\n* Skip SO_REUSEADDR where the peering listener does\n\nOn Windows SO_REUSEADDR lets a socket bind a port that another socket\nalready holds, so a taken port did not fail the listener's bind there\nand the node started with two sockets on one port. The listener now\nsets it only where the peering listener does: not on Windows, and not\nfor port 0, where on BSD the system could then hand it a port another\nsocket holds. The test for a taken port now runs on Windows as well.",
+    "pull_request": "5367",
+    "created_at": "2026-12-14T22:17:05Z",
+    "landed_at": "2026-12-14T22:17:05Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-15T07:36:24Z",
+    "run_id": null
   },
   {
     "hash": "40d231061afd62297e4476ef01737c55cd0e3aad",
@@ -34421,6 +34481,20 @@
     "landed_at": "2023-11-27T14:37:53Z"
   },
   {
+    "hash": "8770aa9b3e4f750251c12643c6d941160c09d006",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Report cemented blocks without reading them from the ledger again (#5366)\n\nnotify_observers read each cemented block from the ledger again and\nrequired it to still be there. Reports run one cemented batch after\nanother, and pruning keeps only an account's cemented frontier, so\nwith pruning enabled a block can be pruned before the report of its\nbatch starts.\n\nThe status already carries the block the cementing set read, with its\nsideband, so the report now uses that copy.",
+    "pull_request": "5366",
+    "created_at": "2026-12-14T22:20:53Z",
+    "landed_at": "2026-12-14T22:20:53Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-15T07:36:24Z",
+    "run_id": null
+  },
+  {
     "hash": "878e7a136027d17d28570129f0bd39f519f39cf3",
     "type": "commit",
     "author": "gr0vity-dev",
@@ -41249,6 +41323,20 @@
     "build_started_at": "2026-09-22T18:25:10Z",
     "run_id": null,
     "landed_at": "2026-09-22T17:05:33Z"
+  },
+  {
+    "hash": "a270bbea47696ecab60845a21f107cb9e44479c4",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Give block_confirmed observers the ledger copy of the winner (#5359)\n\nA block confirmed by its own election was reported with the\nelection's status, whose winner is the election's copy of the block.\nThat copy can lack sideband, such as one taken from the fork cache,\nwhile the websocket server, the HTTP callbacks and the IPC broker read\nthe winner's sideband.\n\nblock_cemented now puts the cemented block, read from the ledger, in\nthe status as its winner; the rest of the election's status is\nunchanged.",
+    "pull_request": "5359",
+    "created_at": "2026-12-14T15:29:19Z",
+    "landed_at": "2026-12-14T15:29:19Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-15T07:36:24Z",
+    "run_id": null
   },
   {
     "hash": "a288a3a0ef35060e2b560263986c213331c76cdc",
@@ -61104,6 +61192,22 @@
     "docker_tag": "gr0v1ty/nano-node:f2b5c9c724566998c25c4c2782d5d01adb3df212",
     "build_started_at": "2026-12-04T10:00:11Z",
     "run_id": "47317346252"
+  },
+  {
+    "hash": "f2bc2facb030f770cd49eb10daff7feb2ac624d2",
+    "type": "pull_request",
+    "title": "Generate work through a new work_generator with configurable local generation and a time limit for work peers",
+    "author": "pwojcikdev",
+    "body": "Work generation for the node moves from `distributed_work` and its factory to a new `work_generator`. It asks the configured work peers, generates on the node's own work pool, or both, as a new config section says, and ends every request exactly once.\n\n## Configuration\n\n```toml\n[node.work_generator]\nlocal_generation = \"fallback\"   # \"fallback\", \"delayed\", \"always\" or \"never\"\nlocal_delay = 5000              # milliseconds, used by \"delayed\"\npeer_selection = \"all\"          # \"all\" or \"one\"\npeer_delay = 15000              # milliseconds, used by \"one\"\npeer_timeout = 30000            # milliseconds\nwork_timeout = 60000            # milliseconds\n```\n\n- `local_generation` says when the node generates work itself for a request that work peers can serve as well. `fallback` leaves the work to the work peers and joins once every one of them has failed for the request or has not answered within `peer_timeout`; a work peer that rests after failing for another request counts as failed too. `delayed` does the same and also joins once `local_delay` has passed without work, while the work peers keep working. `always` generates alongside the work peers from the start. `never` leaves all work to the work peers. Without work peers the node generates the work itself, unless the mode is `never`. Once the node generates, the work peers keep being asked and the first work that arrives is used.\n- `peer_selection` says how the work peers are asked. `all` asks every work peer at once and uses the first work that arrives. `one` asks one work peer at first, and each new request starts with the next work peer of its group in turn, the primary and the secondary work peers each taking their own turns. The next one is asked as well when a work peer fails, also while another one is still working, or when `peer_delay` has passed without work; a work peer that was asked keeps working, and the first work that arrives is used. With `local_generation = \"fallback\"` the node joins only after the request has gone through every work peer this way and each of them has failed or run out of `peer_timeout`.\n- `peer_timeout` is the time one work peer gets to answer one attempt. A work peer that has not answered by then counts as failed for the attempt, rests and is asked again.\n- `work_timeout` is the time after which a request without work fails. It applies on a node that does not generate work itself, by `local_generation = \"never\"` or for lack of work threads and an OpenCL device. A node that generates work itself does not fail a request over time: it starts generating as `local_generation` says, and the work peers keep being asked for as long as the request runs.\n\n`work_peers`, `secondary_work_peers`, `work_threads` and `max_work_generate_multiplier` keep their meaning, and so does the work RPC spoken to work peers.\n\n## How it works\n\n- `work_generator_index` holds the requests in progress, their exchanges with work peers, their local generation and the work peers. It decides what each request does next from the time it is given, and holds no lock, clock, socket or lifecycle state, so its tests run without any of them.\n- `work_generator` drives the index from one coroutine on a strand. Stopping is the generator's: it refuses new requests from then on, has the index end the ones in progress as cancelled, and ends the coroutine. The work peers of a request's group are asked as `peer_selection` says, and the first work that reaches the difficulty ends the request. A work peer that failed is left alone for a time that doubles with each failure in a row, then asked again. A work peer that is left while it works on a request, or whose connection ends after the request went out and before an answer came, is sent `work_cancel`, unless another request has it working on the same root. The cancel goes to the address that took the request, not to a new lookup of the work peer's name. While a `work_cancel` is on its way to a work peer, the work peer is not asked for that root, since the cancel names only the root.\n- `work_peer_client` runs one exchange with one work peer as a coroutine, with a deadline on resolving, connecting, sending and reading, and reports the outcome as a status that is also counted in the stats. Its calls run on a `nano::async::strand`. It needs nothing from the node, so it lives in `nano_lib` next to the work pool, with the request types in `work_request.hpp`, and `nano_lib` links Boost.Beast for it.\n- `work_pool::generate` returns an id and `work_pool::cancel_item (id)` cancels that one request, which is how the generator ends its own local generation. The pool runs callbacks outside its mutex, and `stop ()` answers the requests still queued.\n\n## What changes for operators\n\n- RPC `work_generate` answers a request that ended as failed with the work generation error. A cancelled request is still answered with \"Cancelled\".\n- RPC `work_peer_add`, `work_peers` and `work_peers_clear` act on the generator's list of work peers. Adding a work peer that is already listed has no effect.\n- A work peer given by host name is connected to at the first address that takes the connection. Each address gets the full time to connect, and the attempt as a whole stays within `peer_timeout`.\n- The websocket `work` topic sends one message per request, when the request ends.\n- New stats under `work_generator` and `work_generator_peer`, and the log type `work_generator` in place of `distributed_work`.\n\n## Tests\n\n- `work_generator_index.*` cover the decisions with an injected clock: the four local generation modes, both ways of asking the work peers, retries and the two time limits, cancelling one root or every request, a work peer list that changes while requests run, and when a work peer is sent `work_cancel` or is held back while one is on its way.\n- `work_generator.*` run the generator without a node against `nano::test::fake_work_peer`, a scriptable work server that generates on a pool of its own: work peers that deliver, answer with errors, answer slowly or not at all, or close the connection without answering, cancelling and stopping in different states, callbacks that call back into the generator, a request that keeps failing and coming back while another one waits for a work peer, and a first request made from a handler of the io_context the generator runs on.\n- `work_peer_client.*` cover each outcome of an exchange.\n- `work.*` gain tests for cancelling a single request and for stopping the pool.\n- `rpc.work_peer_one` and `rpc.work_peer_many` are enabled again and check that a work peer delivered the work. `rpc.work_generate_failure` and `rpc.block_create_work_failure` cover the answer to a request whose work generation failed.\n\n## Not included\n\n- Work peers are not sent `work_cancel` when the node stops.\n- Concurrent requests for the same root are not merged into one. A `work_cancel` held back while another request has the work peer working on the same root is not sent later.\n",
+    "draft": false,
+    "pull_request": 5272,
+    "label": "pwojcikdev:work-generator",
+    "created_at": "2026-11-12T01:09:02Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-15T07:36:24Z",
+    "run_id": null
   },
   {
     "hash": "f2bd7e37e7182c84ded382998fb9109a20fe5cc6",
