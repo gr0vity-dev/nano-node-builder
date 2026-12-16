@@ -15615,6 +15615,20 @@
     "landed_at": "2023-03-01T21:54:11Z"
   },
   {
+    "hash": "3e85d401242a2fe1dcc2c2ee3717094bc3f631c8",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Take block_confirm's send and epoch flags from the block's sideband (#5368)\n\nFor a block that is already cemented, the block_confirm RPC reports\nit to the block_confirmed observers itself. It set is_state_send and\nis_state_epoch only when the block's amount was known, which needs\nthe previous block. On a pruned node whose previous block was pruned\nboth flags stayed false, and the websocket server, the HTTP callbacks\nand the IPC broker reported a send or an epoch block as a receive.\n\nBoth flags now come from the block's sideband, as notify_observers\nderives them. An amount that cannot be computed is still reported as\nzero.",
+    "pull_request": "5368",
+    "created_at": "2026-12-15T16:24:44Z",
+    "landed_at": "2026-12-15T16:24:44Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-16T03:08:48Z",
+    "run_id": null
+  },
+  {
     "hash": "3e8c5ad020ea64454a8c7c8c3178a9f85cc1d556",
     "type": "pull_request",
     "pull_request": 4405,
@@ -17160,6 +17174,22 @@
     "run_id": "7452776218"
   },
   {
+    "hash": "44205f5fd4de852e7517794d1c93c841a8dbe1b4",
+    "type": "pull_request",
+    "title": "Check a block's signature, work and predecessor before reporting it as a fork",
+    "author": "pwojcikdev",
+    "body": "A block that does not follow its account's head is reported as a fork. This makes that result carry the same guarantees for every block type: the account signed the block and the block has the work it needs, so only which block comes next is in question. A state block that names another account's block as its previous block is not a fork at all and is now refused as such.\n\n## Signature\n\nSend, receive and change blocks compared their predecessor with the account head before validating the signature, while open, state and epoch blocks validate the signature first. The legacy handlers now use the same order. The block processor already resolves the signer of these blocks and verifies them ahead of the write, so the verdict is at hand and nothing is verified twice.\n\n## Work\n\nThe work check is the last one a block passes, because the threshold depends on what the block does and in which epoch. A state or epoch block that does not follow the head never got that far. It is now reported as a fork only with the work it needs, and as having insufficient work otherwise, which is the result the same block gets once it follows the head.\n\nEvery state block is classified against the account as its predecessor left it, which tells whether it sends or receives and in which epoch. For a block that follows the head that is the account's entry, and nothing changes for such a block. For any other block the head belongs to the competing block, so the predecessor block is read instead. The same classification and the same work check then apply to both, and only after them is a block that does not follow the head reported as a fork.\n\n- A receive that does not follow the head is not checked against what the account can receive, since that depends on the competing block. Below the last epoch it takes the epoch of its source, read from the receivable entry or, when that is gone, from the source block.\n- When the source is in neither place and was not pruned, the receive waits for it like a receive that follows the head does (`gap_source`), and is processed again once the source arrives.\n- When the source was pruned and is no longer receivable, its epoch is not known, and the block is reported as a fork as before. This can only happen on a pruning node, for an account below the last epoch.\n- At the last epoch the work a receive needs does not depend on its source, so it is checked without looking the source up.\n- An epoch block's threshold follows from its link alone, so it is worked out once, before the account is looked at.\n\nLegacy blocks need no change here: their threshold does not depend on the ledger and is the one already applied where blocks enter the node.\n\n## Position\n\nA state block whose previous block belongs to another account can never follow that block. It was reported as a fork and is now reported as being in the wrong position (`block_position`). The predecessor is read for the work check anyway, so the comparison adds no lookup.\n\nThe same question for epoch blocks, and for blocks of an account that is not open yet, is left to a follow-up.\n\n## Tests\n\n- `ledger.fail_send_fork_bad_signature`, `fail_receive_fork_bad_signature` and `fail_change_fork_bad_signature`: a signed block for an occupied root is a fork, the same block with another signature fails on the signature, and a verdict handed in with the block decides either way.\n- `ledger.fork_work_*`: one case per kind of state block (send, change, receive, open, epoch, epoch block opening an account, send to an epoch link). Each block is processed again after the competing block is rolled back, to show that both paths ask for the same work.\n- `fork_work_send` and `fork_work_receive` use balances that would classify the block differently against the head, and `fork_work_send_predecessor_epoch` does the same for the epoch.\n- `fork_work_receive_source_epoch`, `fork_work_open_received_source_epoch`, `fork_work_receive_absent_source`, `fork_work_receive_absent_source_last_epoch`, `fork_work_receive_pruned_source` and `fork_work_receive_pruned_source_receivable` cover each place the epoch of a receive's source can come from, and the cases where it cannot be told. `fork_work_open` covers the same for a block that opens an account a second time.\n- `ledger.state_predecessor_missing` and `state_predecessor_pruned_head`: a previous block that is not in the ledger, and one that was the head and is no longer stored.\n- `ledger.state_predecessor_other_account`: a state block on top of another account's open block, legacy send and head state block, and on top of earlier blocks of its own account, which are still forks.\n- `active_elections.fork_copy_bad_signature`, `fork_copy_insufficient_work`, `fork_predecessor_other_account` and `fork_waits_for_source` run the same cases through the block processor with an election active on the root.\n- `ledger.process_with_verification_fork_rollback` additionally checks that a verdict handed in with a block is used when the block does not follow the head.\n",
+    "draft": false,
+    "pull_request": 5305,
+    "label": "pwojcikdev:ledger-fork-checks",
+    "created_at": "2026-11-26T14:56:26Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-16T03:08:48Z",
+    "run_id": null
+  },
+  {
     "hash": "442f0cdb35b2c190786f5410bbc4e8aaed114c42",
     "type": "pull_request",
     "pull_request": 4211,
@@ -17449,6 +17479,20 @@
     "docker_tag": "gr0v1ty/nano-node:44f41d611147be8c26f1216a803a959edfa5bfd7",
     "build_started_at": "2026-08-11T15:46:05Z",
     "run_id": "31522887073"
+  },
+  {
+    "hash": "44f8371d4cf80678d5f46543f9f3964824252a54",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "End a session when a write fails and queue acks ahead of notifications (#5363)\n\n* Fix get_response returning before a message is read in the test client\n\nThe test client's get_response ran a single handler of its\nio_context, so a message that takes several reads, such as any larger\nthan Beast's 1536-byte read buffer, came back as no message while the\nread stayed pending with references to the returned call's locals,\nand a later read on the same client would overlap it.\n\nThe read's state is now shared with its handler, and the context runs\nuntil the read completes or the deadline passes, as await_close does.\nA read still pending at the deadline closes the connection, so that\nfinishing it cannot wait for more data and no later read overlaps it.\n\n* Fix await_ack blocking without a deadline in the test client\n\nawait_ack read the next message with a blocking read and no deadline,\nso a test whose ack never came hung until the job was killed, and it\ntook whatever message came first for the ack.\n\nIt now reads through get_response within a deadline and returns\nwhether the message is an ack, and the tests assert on it: tasks that\nreturn nothing stop at a missing ack, the others record the failure\nand go on to their own reads.\n\n* End a session when a write fails\n\nA session sends its queued messages one at a time, each write\nstarting the next once it succeeds. After a failed write nothing\nstarted the next one, yet the messages behind it stayed queued, so\nevery later message was queued behind a write no longer in progress\nand none was sent, while the session stayed subscribed for as long\nas its read went on.\n\nA failed write now drops the session. Its subscriptions go at once,\nso broadcasts stop reaching it even while some still hold it, what\nis still queued is discarded, messages read after that are not acted\non, and its connection closes, which ends the pending read and with\nit the session.\n\n* End a session when its read fails or a message is not JSON\n\nA session whose read failed, because the client went away or the\nconnection closed, kept its subscriptions until it was released, and\nbroadcasts in flight could hold it a while longer, still reaching it\nand keeping its topics counted as subscribed. A message that was not\nJSON stopped the reads but left the connection open and subscribed.\n\nBoth now drop the session as a failed write does. The end of a\nconnection, by the client going away or completing a close, is no\nlonger logged as a failed read, and neither is a failure that\nfollows the session's own close.\n\n* Queue the ack of a subscription change under its lock\n\nA session queued the ack of a subscribe or update only after\nreleasing its subscriptions lock, so a confirmation broadcast in\nbetween could find the new subscription and be queued ahead of the\nack, and a client could receive a subscription's first notification\nbefore its ack.\n\nThe session now holds the lock from the change until the ack is\nqueued, so the ack goes out ahead of every message the change lets\nthrough.\n\nThe new test cannot fail with the ack queued under the lock. Against\nthe previous code it needs a broadcast to land in that short gap, and\nit failed in 8 of 10 runs.\n\n* Assert the lock and strand preconditions of session and listener helpers\n\nwrite_locked and send_ack expect subscriptions_mutex held, accept\nexpects sessions_mutex held, and write_queued_messages must run on\nthe session's strand; each now asserts it. read and accept, which\nonly their own class calls, are private, and on_accept, which only\ntests call from outside, sits in the listener's testing section.",
+    "pull_request": "5363",
+    "created_at": "2026-12-15T16:15:36Z",
+    "landed_at": "2026-12-15T16:15:36Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-16T03:08:48Z",
+    "run_id": null
   },
   {
     "hash": "44fc2b4b749e044e7d00bc018299dbd6e9b7e138",
@@ -27445,6 +27489,20 @@
     "run_id": "9582050639"
   },
   {
+    "hash": "6bef850f4cb1597ef93fafdf38d57442fdb7aa53",
+    "type": "commit",
+    "author": "RickiNano",
+    "title": "Read a zero vote version in a confirm_ack as version 1 (#5370)\n\nSince the vote version moved into the 0x0f00 bits of the confirm\nheader, a confirm_ack naming any version but 1 is refused with its\nheader, which closes the connection. RsNano never writes a block type\nin a confirm_ack, so those bits are zero in every vote it sends, and\nnodes with this change dropped every RsNano peer as soon as it sent a\nvote: the peer saw the representative, then evicted it with a dead\nchannel moments later.\n\nA confirm_ack with zero there now reads as version 1, the only version\na vote sent before versions existed can have. The header check, the\npayload length, the vote parser and the message filter all read the\nversion through message_header::vote_version (), so RsNano's copy of a\nvote parses the same and counts as a duplicate of the C++ node's copy.\nA confirm_req keeps refusing version 0; RsNano writes not_a_block (1)\nthere.\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+    "pull_request": "5370",
+    "created_at": "2026-12-15T19:25:29Z",
+    "landed_at": "2026-12-15T19:25:29Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-16T03:08:48Z",
+    "run_id": null
+  },
+  {
     "hash": "6bf66e030c35632e467450c07932b8fd1dfe0380",
     "type": "commit",
     "author": "pwojcikdev",
@@ -33819,6 +33877,22 @@
     "docker_tag": "gr0v1ty/nano-node:8513ba89bc9cc031f3ac602e4aaa2cb58ee7550e",
     "build_started_at": "2024-03-11T20:39:35Z",
     "run_id": "8239431790"
+  },
+  {
+    "hash": "8514b0c6dc470268c076ddef401d2fedbca3ade4",
+    "type": "pull_request",
+    "title": "Add vote version 2, which signs each hash with its qualified root",
+    "author": "pwojcikdev",
+    "body": "A version 1 vote signs block hashes alone. A node can tie it to the root it competes at only through an election it already holds for that block, and a root sent next to the vote proves nothing: a relay could attach a representative's genuine final vote for one block to an election at another root, where the ballot's replay rule would then hold back that representative's real final vote. Version 2 signs each block hash together with the qualified root it sits at, so a vote names its elections by itself, and a relay that holds no ledger can still attribute votes to roots. This PR adds version 2 to `nano::vote`, reads it everywhere a vote travels, and lets a `confirm_req` ask for it; nothing floods it yet.\n\n## Upgrading the vote format\n\nEvery vote now has a version, and the version decides both what its signature covers and how its body reads, so the vote format can change again without a new message for every place a vote travels. The signed digest starts with \"vote\" followed by the version byte, where version 1 has a space, so digests of different versions never share an input; version 32, whose byte is that space, stays unused, which a `static_assert` on `nano::vote::version_max` enforces. The frames and confirm headers from #5328 carry the version on the wire, with room up to version 15 in a confirm header and 255 in a frame. A `confirm_req` names the highest version its sender reads, so the replier answers in the newest version both sides know and never sends one the requester cannot parse. A later version adds an enumerator to `nano::vote_version`, its body and digest entries in switches the compiler checks for completeness, and raises `nano::vote::version_max`; `nano::vote::hash_prefix` gives it its prefix with no change.\n\n## Votes hold qualified hashes\n\n`nano::vote::hashes` holds `nano::qualified_hash` entries, each block hash with the qualified root it sits at. A version 1 vote signs no roots and keeps them zero: its constructor drops any roots it is given, so a version 1 vote equals what reads back from the wire. Readers that need the block hashes take `.hash`. The voting policy passes each permit's qualified root through, and test votes built from blocks carry their blocks' roots.\n\n## Version 2\n\n```\ndigest  BLAKE2b-256 of \"vote\", the version byte 0x02, then for each hash [32] hash, [32] root, [1] root flag, then [8] packed timestamp, little endian\nbody    [32] account, [64] signature, [8] packed timestamp, [N x 65] hashes, each a qualified_hash\n```\n\n`nano::vote::hash_prefix (version)` gives the five bytes a digest starts with: \"vote \" for version 1, and \"vote\" followed by the version number from version 2 on, so no digest input of one version equals one of the other. Each root enters the digest in its compact wire form, so the digest covers each entry exactly as the body carries it. The body travels in the frames of `vote_ack`, `vote_relay_ack` and `vote_publish`, and in a `confirm_ack` whose header names version 2. The node reads both versions: `nano::vote::readable` tells which versions it reads, and `nano::vote::version_max` is the highest it reads and signs.\n\nA zero root fits both shapes of a qualified root, and `compact ()` writes it with flag 1, so the compact root decoder refuses it with flag 0: every compact form that reads writes back the same bytes, and a signed version 2 vote has a single encoding. The requested blocks of the vote request messages read through the same decoder.\n\nA vote's version is a public const field, set when the vote is signed or read, so votes are read only through their constructors. The packed timestamp field is now `packed_timestamp`, built by `pack_timestamp`.\n\n## Who signs version 2\n\n- `voting_policy::sign` takes the version to sign in.\n- A `confirm_req` names in its header the highest vote version its sender reads. The vote replier keeps that version with each queued request and signs the reply in it, clamped to the versions the node signs, so a request naming a later version gets the highest one. Every node names version 1 today, and the requests this node builds still do, so replies stay version 1 until a requester asks for version 2. The replier signs a fresh vote per request anyway, so answering in version 2 costs no extra signature.\n- The vote generator, which floods, keeps signing version 1.\n- The vote rebroadcaster skips votes of a version past 1, counted as `newer_version`: it passes votes on as `confirm_ack` to any peer, and a peer that predates version 2 reads a `confirm_ack` by its count bits alone, so a version 2 body would break its stream. Those votes still count in elections like any other.\n\n## Tests\n\n- `vote`: version 1 drops roots and equals what reads back; the versions this node reads; version 2 round trip with 65 bytes per hash; the version 2 digest worked out from its parts, apart from version 1 and from another root shape; a version 2 signature covering its roots; a version 2 vote naming a zero root with flag 0 does not read; log output naming the version as a number and, for version 2, the roots.\n- `numbers`: a zero root reads only with flag 1, the form `compact ()` writes.\n- `message`: a `confirm_ack` naming version 2 in its header; acks carrying votes of both versions side by side; a `vote_publish` carrying a version 2 vote.\n- `deserialize_message`: version 2 samples in `confirm_ack`, `vote_publish` and `vote_relay_ack` through the shared truncation, trailing byte, length mismatch and round trip tests; both confirm headers accept versions 1 and 2.\n- `message_filter`: a version 2 vote digests alike in both kinds of `vote_publish` and apart from the version 1 vote over the same hashes, in a `vote_publish` as in a `confirm_ack`; a `confirm_ack` stays apart from the `vote_publish`.\n- `voting_policy`: signing in version 2 names each permit's qualified root.\n- `vote_replier`: a request is answered in the version it asks for, capped at the highest this node signs.\n- `message_dispatcher`: the version a `confirm_req` names reaches the vote replier.\n- `vote_rebroadcaster`: version 2 votes are not rebroadcast.\n\n## Follow-ups\n\n- Vote JSON for RPC and websocket shows neither the version nor the roots.\n- `vote_cache` replaces a representative's vote only on a strictly newer timestamp, so a version 2 copy of a vote it holds in version 1 is dropped.\n- Routing a vote into an election by its signed root.\n- Flooding version 2 once peers that cannot read it are gone.\n",
+    "draft": false,
+    "pull_request": 5339,
+    "label": "pwojcikdev:vote-version-2",
+    "created_at": "2026-12-06T17:35:12Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-16T03:08:48Z",
+    "run_id": null
   },
   {
     "hash": "851b24a7c61e52a196af484291e4869b577026dd",
@@ -49005,6 +49079,22 @@
     "landed_at": "2023-03-22T02:17:27Z"
   },
   {
+    "hash": "c2937fb0ee0a2028f39efb21a7c7f4915bca3cc9",
+    "type": "pull_request",
+    "title": "Generate work through a new work_generator with configurable local generation and a time limit for work peers",
+    "author": "pwojcikdev",
+    "body": "Work generation for the node moves from `distributed_work` and its factory to a new `work_generator`. It asks the configured work peers, generates on the node's own work pool, or both, as a new config section says, and ends every request exactly once.\n\n## Configuration\n\n```toml\n[node.work_generator]\nlocal_generation = \"fallback\"   # \"fallback\", \"delayed\", \"always\" or \"never\"\nlocal_delay = 5000              # milliseconds, used by \"delayed\"\npeer_selection = \"all\"          # \"all\" or \"one\"\npeer_delay = 15000              # milliseconds, used by \"one\"\npeer_timeout = 30000            # milliseconds\nwork_timeout = 60000            # milliseconds\n```\n\n- `local_generation` says when the node generates work itself for a request that work peers can serve as well. `fallback` leaves the work to the work peers and joins once every one of them has failed for the request or has not answered within `peer_timeout`; a work peer that rests after failing for another request counts as failed too. `delayed` does the same and also joins once `local_delay` has passed without work, while the work peers keep working. `always` generates alongside the work peers from the start. `never` leaves all work to the work peers. Without work peers the node generates the work itself, unless the mode is `never`. Once the node generates, the work peers keep being asked and the first work that arrives is used.\n- `peer_selection` says how the work peers are asked. `all` asks every work peer at once and uses the first work that arrives. `one` asks one work peer at first, and each new request starts with the next work peer of its group in turn, the primary and the secondary work peers each taking their own turns. The next one is asked as well when a work peer fails, also while another one is still working, or when `peer_delay` has passed without work; a work peer that was asked keeps working, and the first work that arrives is used. With `local_generation = \"fallback\"` the node joins only after the request has gone through every work peer this way and each of them has failed or run out of `peer_timeout`.\n- `peer_timeout` is the time one work peer gets to answer one attempt. A work peer that has not answered by then counts as failed for the attempt, rests and is asked again.\n- `work_timeout` is the time after which a request without work fails. It applies on a node that does not generate work itself, by `local_generation = \"never\"` or for lack of work threads and an OpenCL device. A node that generates work itself does not fail a request over time: it starts generating as `local_generation` says, and the work peers keep being asked for as long as the request runs.\n\n`work_peers`, `secondary_work_peers`, `work_threads` and `max_work_generate_multiplier` keep their meaning, and so does the work RPC spoken to work peers.\n\n## How it works\n\n- `work_generator_index` holds the requests in progress, their exchanges with work peers, their local generation and the work peers. It decides what each request does next from the time it is given, and holds no lock, clock, socket or lifecycle state, so its tests run without any of them.\n- `work_generator` drives the index from one coroutine on a strand. Stopping is the generator's: it refuses new requests from then on, has the index end the ones in progress as cancelled, and ends the coroutine. The work peers of a request's group are asked as `peer_selection` says, and the first work that reaches the difficulty ends the request. A work peer that failed is left alone for a time that doubles with each failure in a row, then asked again. A work peer that is left while it works on a request, or whose connection ends after the request went out and before an answer came, is sent `work_cancel`, unless another request has it working on the same root. The cancel goes to the address that took the request, not to a new lookup of the work peer's name. While a `work_cancel` is on its way to a work peer, the work peer is not asked for that root, since the cancel names only the root.\n- `work_peer_client` runs one exchange with one work peer as a coroutine, with a deadline on resolving, connecting, sending and reading, and reports the outcome as a status that is also counted in the stats. Its calls run on a `nano::async::strand`. It needs nothing from the node, so it lives in `nano_lib` next to the work pool, with the request types in `work_request.hpp`, and `nano_lib` links Boost.Beast for it.\n- `work_pool::generate` returns an id and `work_pool::cancel_item (id)` cancels that one request, which is how the generator ends its own local generation. The pool runs callbacks outside its mutex, and `stop ()` answers the requests still queued.\n\n## What changes for operators\n\n- RPC `work_generate` answers a request that ended as failed with the work generation error. A cancelled request is still answered with \"Cancelled\".\n- RPC `work_peer_add`, `work_peers` and `work_peers_clear` act on the generator's list of work peers. Adding a work peer that is already listed has no effect.\n- A work peer given by host name is connected to at the first address that takes the connection. Each address gets the full time to connect, and the attempt as a whole stays within `peer_timeout`.\n- The websocket `work` topic sends one message per request, when the request ends.\n- New stats under `work_generator` and `work_generator_peer`, and the log type `work_generator` in place of `distributed_work`.\n\n## Tests\n\n- `work_generator_index.*` cover the decisions with an injected clock: the four local generation modes, both ways of asking the work peers, retries and the two time limits, cancelling one root or every request, a work peer list that changes while requests run, and when a work peer is sent `work_cancel` or is held back while one is on its way.\n- `work_generator.*` run the generator without a node against `nano::test::fake_work_peer`, a scriptable work server that generates on a pool of its own: work peers that deliver, answer with errors, answer slowly or not at all, or close the connection without answering, cancelling and stopping in different states, callbacks that call back into the generator, a request that keeps failing and coming back while another one waits for a work peer, and a first request made from a handler of the io_context the generator runs on.\n- `work_peer_client.*` cover each outcome of an exchange.\n- `work.*` gain tests for cancelling a single request and for stopping the pool.\n- `rpc.work_peer_one` and `rpc.work_peer_many` are enabled again and check that a work peer delivered the work. `rpc.work_generate_failure` and `rpc.block_create_work_failure` cover the answer to a request whose work generation failed.\n\n## Not included\n\n- Work peers are not sent `work_cancel` when the node stops.\n- Concurrent requests for the same root are not merged into one. A `work_cancel` held back while another request has the work peer working on the same root is not sent later.\n",
+    "draft": false,
+    "pull_request": 5272,
+    "label": "pwojcikdev:work-generator",
+    "created_at": "2026-11-12T01:09:02Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-16T03:08:48Z",
+    "run_id": null
+  },
+  {
     "hash": "c2a90d1a9b6d6ac706e6ac1f5616b890298458fb",
     "type": "commit",
     "created_at": "2024-03-22T17:10:16Z",
@@ -51014,6 +51104,22 @@
     "build_status": "pass",
     "docker_tag": "gr0v1ty/nano-node:cbb0126e6a871286006a310df3d2a5d2e681ccb9",
     "landed_at": "2023-02-20T15:35:53Z"
+  },
+  {
+    "hash": "cbbe040f6c53fba13baafffab9dbd549ec010055",
+    "type": "pull_request",
+    "title": "Make nano_wallet --help work without a graphical environment",
+    "author": "xmarano",
+    "body": "Fixes #4681.\n\nBuilds upon #5269 by @uxuxs82, preserving the original commit and addressing the remaining issues.\n\n## Changes\n- Print `nano_wallet --help` to stdout.\n- Return exit code `0` after displaying help.\n- Defer Qt initialization until a graphical interface is required.\n- Add a regression test for headless execution.\n\n## Testing\n- [x] Wallet build successful\n- [x] Headless help regression test passed\n- [x] Existing wallet startup test passed\n- [ ] Full CI validation\n\nThe local CI inspection script could not run because macOS grep does not support `-P`.",
+    "draft": false,
+    "pull_request": 5369,
+    "label": "xmarano:fix/wallet-help-headless",
+    "created_at": "2026-12-15T17:18:00Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-16T03:08:48Z",
+    "run_id": null
   },
   {
     "hash": "cbca29322969bc3f6583272ac82c56f35606ef4a",
