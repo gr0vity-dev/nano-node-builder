@@ -43087,6 +43087,22 @@
     "landed_at": "2024-09-28T11:27:42Z"
   },
   {
+    "hash": "a8c867cca13dae4361e765eab9c0bc0de766b2d9",
+    "type": "pull_request",
+    "title": "Remove the confirmation height lookup that reports errors through a bool",
+    "author": "pwojcikdev",
+    "body": "Two more store lookups that handed their result back through a reference parameter now return an optional.\n\n## Confirmation height lookup\n\nThe confirmation height table had two lookups: `get (transaction, account, info)`, which filled a `confirmation_height_info` passed by reference, zeroed it when nothing was found and returned true on error, and `get (transaction, account)`, which returns an optional. The first is removed, and the optional one now reads the record itself and is `const`.\n\nIts callers use the optional instead:\n\n- The ledger's rollback loop and its lookup of a send's receive, the election scheduler, the `account_info` and `ledger` RPC handlers, the confirmation height reset on the command line and the ledger validation in `nano_node`.\n- The callers that read a missing entry as height zero take an empty `confirmation_height_info` in its place, which is what the removed lookup left them.\n- Test helpers and tests. A test that checked the zeroed entry after a failed lookup now checks that the lookup finds nothing.\n\nA record that fails to deserialize now stops the node, as a record in the pending table already does. The removed lookup reported it as missing.\n\n## Raw block read\n\nThe block table's private `block_raw_get` filled a `db_val` passed by reference and left it empty when the block was missing. It now returns an optional, and `get` tells a missing block by it instead of by the size of the value.\n\nA block record that is present but empty now stops the node, as any other block record that cannot be read already does; it used to be read as a missing block. Only `put` writes block records, so an empty one means a damaged database.\n",
+    "draft": false,
+    "pull_request": 5374,
+    "label": "pwojcikdev:confirmation-height-lookup-optional",
+    "created_at": "2026-12-16T22:59:52Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-16T23:21:14Z",
+    "run_id": null
+  },
+  {
     "hash": "a8d52677964d636a851aff8f50b6d0de29ef0e5a",
     "type": "pull_request",
     "title": "Do not refresh transactions while holding iterators when pruning",
