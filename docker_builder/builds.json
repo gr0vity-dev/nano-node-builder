@@ -2299,6 +2299,22 @@
     "run_id": "17517513574"
   },
   {
+    "hash": "0a301193a48a7d3d6013d4b3bf1473309d8e1a07",
+    "type": "pull_request",
+    "title": "Raise the local block broadcaster's default set size and broadcast rate",
+    "author": "pwojcikdev",
+    "body": "Changes three defaults of `local_block_broadcaster_config`:\n\n- `max_size`: 8,192 -> 50,000 blocks\n- `broadcast_rate_limit`: 32 -> 50 blocks/s\n- `broadcast_rate_burst_ratio`: 3 -> 2\n\nEvery other value stays as it was, including the dev network overrides. The lower burst ratio keeps a full burst at 100 floods, inside a channel's queue of 128 messages per traffic type: the broadcaster does not check a channel's room before it floods, so a burst of 150 into a channel that is already backed up would drop its tail until the rebroadcast. The two tests that count on a burst of three times the rate now set it themselves.\n\nA block published through RPC or a wallet leaves its node through the local block broadcaster's floods, and through the node's own election floods when it gets an election. When a node takes local blocks faster than the broadcaster's rate, the set fills and evicts its oldest entries whether they were sent or not. Those blocks reach the rest of the network only when other nodes pull them through bootstrap.\n\n## Simulation\n\nAn 8-node test network with 5 reps, two of them on faster machines. Load is a spam ramp of 25, 50, 100, 200 and 400 blocks/s, 10 minutes per step, published through 2 non-voting nodes. A step is held when 99% of its blocks are confirmed on every rep within 10 s. One run per configuration, each against its own develop run, so the develop figures differ slightly between comparisons.\n\n- **develop:** holds 50 blocks/s. At the 100/s step each entry node takes 50 blocks/s, more than its broadcaster's 32/s. Once the set is full it evicts blocks that were never sent, 113-118 k per entry node over the ramp, and those reach the reps only through bootstrap, up to an hour later.\n- **Rate alone (64/s, 8,192 held):** holds 100 blocks/s (p99 1.2 s against 289 s). It still evicts at the 200/s step, where each entry node takes 100/s: 358 blocks of that step were confirmed by no rep, against 2,867.\n- **Set alone (32/s, 65,536 held):** still holds 50 blocks/s, but every block of the 200/s step was confirmed by at least one rep, against 2,634 confirmed by none. No measurable cost.\n- **Both (64/s, 65,536 held):** holds 100 blocks/s and evicts nothing; 46 blocks of the 200/s step were confirmed by no rep, against 2,878.\n\nThe cost of the higher rate, all of it under overload:\n\n- At the 400/s step the entry nodes hand the reps more than they confirm: 56.8% of that step confirmed by the end with both raised, against 60.6%, and 51.4% against 62.9% with the rate alone.\n- The three slower reps dropped 2.1-2.4 times as many inbound publishes at a full block processor, and the entry nodes dropped 6-7 k outbound messages, against none on develop.\n\nBlocks in the set are exempt from bounded backlog rollbacks, so an entry node can now shield up to 50,000 of its own blocks against a backlog bound of 100,000, instead of 8,192; the simulated runs never reached the bound on a node with a full set.\n\n50,000 and 50/s are round values between the tested ones and were not simulated themselves, and every simulated configuration kept the burst ratio of 3. At 50/s an entry node taking 50 blocks/s is right at the limit, since rebroadcasts share the same budget.\n",
+    "draft": false,
+    "pull_request": 5371,
+    "label": "pwojcikdev:local-block-broadcaster-defaults",
+    "created_at": "2026-12-16T16:08:10Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-16T22:12:34Z",
+    "run_id": null
+  },
+  {
     "hash": "0a4d61792f035b5ae558282c6a8442c765dd3764",
     "type": "pull_request",
     "title": "Build and test the Qt wallet in CI",
@@ -27820,6 +27836,22 @@
     "landed_at": "2024-01-19T11:38:21Z"
   },
   {
+    "hash": "6d2f3154904d51dd35bbf3525830071035ec7e52",
+    "type": "pull_request",
+    "title": "Remove the account lookup that reports errors through a bool",
+    "author": "pwojcikdev",
+    "body": "Two cleanups in code that #5305 touched.\n\n## Account lookup\n\nThe account table had two lookups: `get (transaction, account, info)`, which filled an `account_info` passed by reference and returned true on error, and `get (transaction, account)`, which returns an optional. The first is removed, and the optional one now reads the record itself.\n\nIts callers use the optional instead:\n\n- The open, state and epoch handlers in the ledger processor. The state and epoch handlers read the entry as an optional and start an account that is not open yet from an empty `account_info`, as before; `account_error` is gone.\n- Block creation and the representative shown in the settings of the Qt wallet.\n- The sorted listing of the `ledger` RPC, which skips an account without an entry.\n- Four tests.\n\nA record that fails to deserialize now stops the node, as a record in the pending table already does. The removed lookup reported such a record as missing, but left the fields it had read before the failure in the caller's `account_info`, and the ledger handlers went on to use them, so an account with a damaged record could be opened again on top of it.\n\n## Declarations\n\nLocals in the ledger processor that were initialized from a single value were written as constructor calls, such as `auto is_send (false);`, which hides the type behind `auto` and reads like a function call. They are now written with an equals sign: `bool is_send = false;`, `auto hash = block_a.hash ();`. Locals built from several constructor arguments keep that form.\n",
+    "draft": false,
+    "pull_request": 5373,
+    "label": "pwojcikdev:account-lookup-optional",
+    "created_at": "2026-12-16T20:55:39Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-16T22:12:34Z",
+    "run_id": null
+  },
+  {
     "hash": "6d34835f473e1f4378b3aa089558c99795938dab",
     "type": "pull_request",
     "pull_request": 4345,
@@ -39587,6 +39619,22 @@
     "run_id": "9091444849"
   },
   {
+    "hash": "9b585e62194fd2bbbe8ff1568cc2fa043984b07b",
+    "type": "pull_request",
+    "title": "Check encodings, digests and votes in the message fuzzer, and build the fuzzers in CI",
+    "author": "pwojcikdev",
+    "body": "The message fuzz target only parsed, so it caught crashes but not a message with two encodings, which would let copies of a vote past the duplicate filter. Nothing built the fuzz targets either, so they could break unnoticed, and two of them had.\n\n**fuzz_messages** now checks every message the TCP path parses:\n- It serializes back to the bytes it was read from, or to the prefix it read for the types that leave room for newer fields. asc_pull_ack, bulk_pull and an asc_pull_req holding a full list of random block hashes are left out, since their parsers read some payloads they never write.\n- The duplicate filter gives it the same digest when written again, with other flags, and for a version 1 confirm_ack in the form RsNano sends, and finds in a vote_publish the body of the vote that parsed.\n- Every vote it carries is in a version this node reads, hashes, frames into what `serialized_size` and `framed_body` give, reads back as itself and holds no roots in version 1.\n\nA custom mutator makes the header declare the payload that follows after half of the mutations, so a payload that grew or shrank still parses whole.\n\n**fuzz_vote** reads each input as a framed vote, as a vote body after a hash count and a version, as a qualified hash and as a compact root. What reads must take exactly the bytes its frame or count describes and write them back, a version this node cannot read must be refused before anything hashes the vote, and a qualified root of either shape a block has must read back from its compact form.\n\n**Seeds:** `make_samples ()` moves from core_test to `nano::test::message_samples ()` in test_common and gains version 2 votes in every message that carries votes, the confirm_req vote version nibble, and the vote versions vote_req and vote_relay_req name, so the parser tests cover them too. `fuzz_seeds <dir>` writes the samples, plus copies a byte away from them, as corpora for both targets, and `nano/fuzzer_test/messages.dict` holds tokens for `-dict=`.\n\n**CI:** a Fuzzers workflow builds the fuzz targets on Linux with clang under ASan, through `ci/build-fuzzers.sh` and a `fuzzers` target. It only builds them. A fuzzer build needs `NANO_TEST` for `fuzz_seeds`. `fuzz_bignum` and `fuzz_endpoint_parsing` compile again; they still included `nano/node/common.hpp`, which was renamed.\n\nTo run them, configure with `-DNANO_FUZZER_TEST=ON -DNANO_TEST=ON`, build `fuzzers`, then:\n\n```\nfuzz_seeds seeds\nfuzz_messages -dict=nano/fuzzer_test/messages.dict -max_len=66000 corpus seeds/fuzz_messages\nfuzz_vote -dict=nano/fuzzer_test/messages.dict corpus_vote seeds/fuzz_vote\n```\n\n**Link order:** nano_lib called `nano::hardened_constants::get ()` in secure for `public_key::null ()`, a random key that `== nullptr` compared against. A single-pass linker cannot resolve that call when nothing else pulls in network_params, as in the fuzz targets. Nothing ever assigned the null key, so the `!= nullptr` asserts in the block constructors always held. The null key, its nullptr comparison, those asserts and their test are removed, and `hardened_constants` moves to files of its own in secure, keeping only the random value the endpoint hasher uses. `random_pool` also gets a library of its own: `nano_ed25519` draws ed25519-donna's random bytes from it, and crypto_lib, where it was, comes before `nano_ed25519` on a link line.\n\nLeft for later:\n- Running the fuzzers in CI, not only building them.\n- `fuzz_endpoint_parsing` trips a UBSan report inside `boost::lexical_cast<uint16_t>`, called from `nano::parse_port`, on input with non-digit bytes, so a UBSan run of that target would fail at once.\n",
+    "draft": false,
+    "pull_request": 5372,
+    "label": "pwojcikdev:vote-message-fuzzing",
+    "created_at": "2026-12-16T19:17:13Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-16T22:12:34Z",
+    "run_id": null
+  },
+  {
     "hash": "9b6165519d7dd8b029debec20f0d6418170e83a2",
     "type": "commit",
     "created_at": "2024-01-25T12:43:30Z",
@@ -40438,6 +40486,20 @@
     "docker_tag": "gr0v1ty/nano-node:9e865218ba1a1ce6f26bc10410b6e30ebf7e258b",
     "build_started_at": "2024-09-05T15:30:43Z",
     "run_id": "10723648587"
+  },
+  {
+    "hash": "9ea58799a98d4c60791e07181090325e604cc921",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Check a block's signature, work and predecessor before reporting it as a fork (#5305)\n\n* Check legacy block signatures before reporting a fork\n\nSend, receive and change blocks compared their predecessor with the\naccount head before validating the signature, while state, epoch and\nopen blocks validate the signature first. The legacy handlers now use\nthe same order, so the fork result is reported for signed blocks only\nand a block that is not signed by the account fails on its signature.\n\nThe verdict the block processor computes ahead of the write covers\nthese blocks already, so nothing is verified twice.\n\n* Check a state block's work before reporting it as a fork\n\nA state or epoch block that does not follow the account head was\nreported as a fork without its work being looked at: the work check\ncomes last, because the threshold depends on what the block does and\nin which epoch. The fork result is now reported only when the block\nhas the work it needs. Otherwise the result is insufficient work, the\nsame the block gets once it follows the head.\n\nEvery state block is classified against the account as its\npredecessor left it. For a block that follows the head that is the\naccount's entry, and nothing changes for such a block. For any other\nblock the head belongs to the competing one, so the predecessor block\nis read instead. The same classification and the same work check then\napply to both, and only after them is a block that does not follow the\nhead reported as a fork.\n\nA receive that does not follow the head is not checked against what\nthe account can receive, which depends on the competing block. Below\nthe last epoch it takes the epoch of its source, read from the\nreceivable entry or, when that is gone, from the source block. With\nthe source in neither place the receive waits for it, as a receive\nthat follows the head does, unless the source was pruned: then nothing\ntells its epoch and the block stays a fork. At the last epoch the\nsource is not needed. An epoch block's threshold follows from its link\nalone and is worked out once.\n\nLegacy blocks are left as they are: their threshold does not depend on\nthe ledger and is the one already applied where blocks enter.\n\n* Refuse a state block whose previous block belongs to another account\n\nA state block that names a block of another account as its previous\nblock can never follow that block. It was reported as a fork, since\nthe previous block exists and is not the account's head. It is now\nreported as being in the wrong position.\n\nThe predecessor of a block that does not follow the head is read for\nthe work check anyway, so the comparison adds no lookup.",
+    "pull_request": "5305",
+    "created_at": "2026-12-16T20:39:30Z",
+    "landed_at": "2026-12-16T20:39:30Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-16T22:12:34Z",
+    "run_id": null
   },
   {
     "hash": "9ebae58946e1f245d1f11296191606fcebaa0ac3",
@@ -64276,6 +64338,20 @@
     "build_started_at": "2024-12-23T19:06:03Z",
     "run_id": "12472567374",
     "landed_at": "2024-06-25T14:26:55Z"
+  },
+  {
+    "hash": "fe86b3670f4424db01f0a3772a72ada1948c6187",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Add vote version 2, which signs each hash with its qualified root (#5339)\n\n* Name the vote's packed timestamp for what it holds\n\nThe field holds the timestamp with the duration exponent in its low\nfour bits, which comments and tests already call the packed timestamp.\ntimestamp_m becomes packed_timestamp, and the helper that builds it\nbecomes pack_timestamp.\n\n* Hold each vote hash with the qualified root it sits at\n\nnano::vote::hashes holds nano::qualified_hash entries instead of bare\nblock hashes, so a vote that names the roots of its blocks can be\nadded without a second container. A version 1 vote signs no roots and\nkeeps them zero: the constructor drops any roots it is given, so a\nvote equals what reads back from the wire, and readers that need the\nblock hashes take .hash. The voting policy passes each permit's\nqualified root along, and test votes built from blocks carry their\nblocks' roots. Nothing on the wire changes.\n\n* Add vote version 2, which signs each hash with its qualified root\n\nA version 2 vote keeps the qualified root of every hash it covers and\nsigns it. Its digest is \"vote\", the version byte, each hash followed\nby its compact qualified root as on the wire, then the packed\ntimestamp; the version byte stands where version 1 has the space after\n\"vote\", so no digest input of one version equals one of another. Its\nbody holds 65 bytes per hash instead of 32, in the frames of the acks\nand of vote_publish, and in a confirm_ack whose header names version\n2. The node reads both versions, and a vote is signed in version 1\nunless its caller asks for version 2.\n\nA vote's version is a const field set when the vote is signed or\nread, so votes are read through their constructors only.\n\n* Keep version 2 votes out of the vote rebroadcaster\n\nThe rebroadcaster floods the votes it passes on as confirm_ack to any\npeer, and a peer that predates version 2 reads a confirm_ack by its\ncount bits alone, so a version 2 body breaks its stream. A vote of a\nlater version than 1 is therefore not queued for rebroadcast and is\ncounted as newer_version. It still counts in elections as any other\nvote does.\n\n* Let the voting policy sign votes in a given version\n\nvoting_policy::sign takes the vote version to sign in, and from\nversion 2 on its votes name each permit's qualified root. The vote\ngenerator, which floods its votes, and the vote replier both sign\nversion 1 as before.\n\n* Answer a confirm_req in the vote version it asks for\n\nA confirm_req names in its header the highest vote version its sender\nreads. The vote replier now carries that version with each queued\nrequest and signs the reply in it, or in the highest version this node\nsigns when the request names a later one, so a request naming version\n2 gets votes that name the qualified root of each block. Older nodes\nalways name version 1, and requests built by this node still do, so\nreplies stay version 1 unless a requester asks otherwise.\n\n* Read a zero qualified root only in the form compact () writes\n\nA zero root fits both shapes of a qualified root, so its compact form\nread the same with flag 0 and flag 1, while compact () writes flag 1.\nA version 2 vote naming a zero root with flag 0 therefore hashed and\ntravelled as other bytes than it arrived in, and the duplicate filter\ntook the two encodings of one signed vote for two messages. Reading\nthe compact form now refuses flag 0 on a zero root, so every form that\nreads writes back the same bytes.\n\n* Name qualified hash variables qual_hash in the vote messages\n\nThe vote request messages read and write their requested blocks\nthrough variables called entry, and so does the qualified hash\nserialization test. Calling them qual_hash, as the vote code does,\nsays that each holds a block hash together with its qualified root.",
+    "pull_request": "5339",
+    "created_at": "2026-12-16T17:02:33Z",
+    "landed_at": "2026-12-16T17:02:33Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-16T22:12:34Z",
+    "run_id": null
   },
   {
     "hash": "fe8fb955eb9dec17c182a1f068df824bc94dc542",
