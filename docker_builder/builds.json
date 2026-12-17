@@ -3752,6 +3752,20 @@
     "docker_tag": "gr0v1ty/nano-node:0fc3bedd8e3982551dd25d8eee40eda7c24909d4"
   },
   {
+    "hash": "0fdbaa44348e6f58eea95f69bda3efd2dd808de1",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Refuse the zero account for legacy blocks in block_create and remove the null public key (#5375)\n\n* Move hardened_constants into its own files\n\nThe random constants get a header and a source of their own in secure,\nso the code that reads them includes only those instead of\nnetwork_params.\n\n* Refuse the zero account for legacy blocks in block_create\n\nThe checks that a legacy send has a destination, and that a legacy open\nor change has a representative, compared the account with a literal 0.\nSince public_key gained a comparison with nullptr, that literal has\nselected it, so the checks compared with the null key and always held,\nand a request that left the field out got a block for the zero account.\nThey now test for the zero account itself, as the state block branch\ndoes, and the wallet is searched for a key only when the request names\nan account other than the zero account.\n\n* Remove the null public key\n\npublic_key::null () was a random key kept in hardened_constants, and\ncomparing a key with nullptr compared it with that key. No code ever\nassigned it, so the asserts in the block constructors that their\nfields are not null always held. hardened_constants keeps only the\nrandom value the endpoint hasher uses.\n\nIt was also the one symbol nano_lib took from secure, a cycle that a\nsingle-pass linker resolves only when something else pulls\nnetwork_params in first, which the fuzz targets do not.",
+    "pull_request": "5375",
+    "created_at": "2026-12-17T18:44:06Z",
+    "landed_at": "2026-12-17T18:44:06Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-17T19:49:18Z",
+    "run_id": null
+  },
+  {
     "hash": "0fdd07d4344572fbcdc5f55c9e4e916c381fdccc",
     "type": "commit",
     "created_at": "2023-09-17T22:54:12Z",
@@ -24183,6 +24197,22 @@
     "docker_tag": "gr0v1ty/nano-node:5f5b2685e4e0890ce5b308be3d9ddda216e50ed5",
     "build_started_at": "2024-04-18T04:28:39Z",
     "run_id": "8732405785"
+  },
+  {
+    "hash": "5f5b7b4a1892806f21c2a5909e8a3d5da016bf15",
+    "type": "pull_request",
+    "title": "Check encodings, digests and votes in the message fuzzer, and build the fuzzers in CI",
+    "author": "pwojcikdev",
+    "body": "Builds on #5375.\n\nThe message fuzz target only parsed, so it caught crashes but not a message with two encodings, which would let copies of a vote past the duplicate filter. Nothing built the fuzz targets either, so they could break unnoticed, and two of them had.\n\n**fuzz_messages** now checks every message the TCP path parses:\n- It serializes back to the bytes it was read from, or to the prefix it read for the types that leave room for newer fields. asc_pull_ack, bulk_pull and an asc_pull_req holding a full list of random block hashes are left out, since their parsers read some payloads they never write.\n- The duplicate filter gives it the same digest when written again, with other flags, and for a version 1 confirm_ack in the form RsNano sends, and finds in a vote_publish the body of the vote that parsed.\n- Every vote it carries is in a version this node reads, hashes, frames into what `serialized_size` and `framed_body` give, reads back as itself and holds no roots in version 1.\n\nA custom mutator makes the header declare the payload that follows after half of the mutations, so a payload that grew or shrank still parses whole.\n\n**fuzz_vote** reads each input as a framed vote, as a vote body after a hash count and a version, as a qualified hash and as a compact root. What reads must take exactly the bytes its frame or count describes and write them back, a version this node cannot read must be refused before anything hashes the vote, and a qualified root of either shape a block has must read back from its compact form.\n\n**Seeds:** `make_samples ()` moves from core_test to `nano::test::message_samples ()` in test_common and gains version 2 votes in every message that carries votes, the confirm_req vote version nibble, and the vote versions vote_req and vote_relay_req name, so the parser tests cover them too. `fuzz_seeds <dir>` writes the samples, plus copies a byte away from them, as corpora for both targets, and `nano/fuzzer_test/messages.dict` holds tokens for `-dict=`.\n\n**CI:** a Fuzzers workflow builds the fuzz targets on Linux with clang under ASan, through `ci/build-fuzzers.sh` and a `fuzzers` target, then `ci/run-fuzzers.sh` fuzzes each target for 5 minutes, all four at once: `fuzz_messages` and `fuzz_vote` from the seeds `fuzz_seeds` writes, with the dictionary, and the two older targets from an empty corpus. A finding fails the job. As in the sanitizer jobs, sanitizer reports go to files of their own, which a Reports step prints whole, and on failure the job uploads them with each target's log and the inputs behind the findings. The first such run found that `account_decode`'s assert stopped one character short of its decoding table, which is fixed here with a test. A fuzzer build needs `NANO_TEST` for `fuzz_seeds`. `fuzz_bignum` and `fuzz_endpoint_parsing` compile again; they still included `nano/node/common.hpp`, which was renamed.\n\nThe sanitizer jobs now set their sanitizer options on the test steps only, as the Fuzzers job does. Set for the whole job, they also applied to flatc, which the build runs instrumented from the source directory, so a report from it went to a file there that the Reports step never reads, instead of into the build log.\n\nTo run them, configure with `-DNANO_FUZZER_TEST=ON -DNANO_TEST=ON`, build `fuzzers`, then:\n\n```\nfuzz_seeds seeds\nfuzz_messages -dict=nano/fuzzer_test/messages.dict -max_len=66000 corpus seeds/fuzz_messages\nfuzz_vote -dict=nano/fuzzer_test/messages.dict corpus_vote seeds/fuzz_vote\n```\n\n**Link order:** `random_pool` gets a library of its own. `nano_ed25519` draws ed25519-donna's random bytes from it, and crypto_lib, where it was, comes before `nano_ed25519` on a link line, so a single-pass linker left it unresolved in `fuzz_bignum`. The other cycle the fuzz targets ran into, nano_lib calling into secure for the null public key, is removed in #5375.\n\nLeft for later:\n- Longer scheduled runs that keep their corpus between runs.\n- `fuzz_endpoint_parsing` trips a UBSan report inside `boost::lexical_cast<uint16_t>`, called from `nano::parse_port`, on input with non-digit bytes, so the job fuzzes under ASan only.\n",
+    "draft": false,
+    "pull_request": 5372,
+    "label": "pwojcikdev:vote-message-fuzzing",
+    "created_at": "2026-12-16T19:17:13Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-17T19:49:18Z",
+    "run_id": null
   },
   {
     "hash": "5f69bed9b889bd419d222b855d1d4774f89f1395",
