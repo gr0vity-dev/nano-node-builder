@@ -36147,6 +36147,20 @@
     "landed_at": "2026-01-24T12:11:22Z"
   },
   {
+    "hash": "8e675d2be028a67d59a4fa8c64d7a8bb0ed2d2ee",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Remove the account lookup that reports errors through a bool (#5373)\n\n* Remove the account lookup that reports errors through a bool\n\nThe account table had two lookups: one that filled an account_info\npassed by reference and returned true on error, and one that returned\nan optional. Only the optional one is left, and the ledger processor,\nthe Qt wallet, the ledger RPC and the tests use it.\n\nA missing entry is absent. A record that fails to deserialize now\nstops the node, as one in the pending table does. The removed lookup\nreported it as absent but left the fields it had read in the caller's\naccount_info, and the ledger handlers went on to use them.\n\n* Declare ledger processor locals with an initializer after an equals sign\n\nLocals initialized from a single value were written as constructor\ncalls, such as auto is_send (false), which hides the type behind auto\nand reads like a function call. They are now written as\nbool is_send = false and auto hash = block_a.hash (). Locals built from\nseveral arguments keep the constructor form.",
+    "pull_request": "5373",
+    "created_at": "2026-12-17T04:22:01Z",
+    "landed_at": "2026-12-17T04:22:01Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-17T04:43:06Z",
+    "run_id": null
+  },
+  {
     "hash": "8e78f5d5ff4dcdf4d2e5b2bb90b29ec19cb33a4d",
     "type": "pull_request",
     "title": "Documentation for pending key and info classes and some other improvements whilst investigating",
@@ -38276,6 +38290,20 @@
     "run_id": "43125995278"
   },
   {
+    "hash": "9633b7a17f4c29c787c1ec0696ba5c4a0d05c3b3",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Raise the local block broadcaster's default set size and broadcast rate (#5371)\n\nThe set now holds up to 50,000 blocks instead of 8,192 and floods up to\n50 blocks/s instead of 32. A node taking local blocks faster than its\nbroadcaster floods them filled the set and evicted blocks that had never\nbeen sent, which then reached the network only through bootstrap.\n\nThe burst ratio drops from 3 to 2, so a full burst of 100 floods still\nfits a channel's queue of 128 messages per traffic type. The two tests\nthat count on a burst of three times the rate now set it themselves.",
+    "pull_request": "5371",
+    "created_at": "2026-12-17T04:27:10Z",
+    "landed_at": "2026-12-17T04:27:10Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-17T04:43:06Z",
+    "run_id": null
+  },
+  {
     "hash": "963570e8e19da751ffe17860540864878f1c0b12",
     "type": "commit",
     "author": "pwojcikdev",
@@ -38318,6 +38346,22 @@
     "docker_tag": "gr0v1ty/nano-node:96374dc64212ce8966118ad8b67bfccaa1028709",
     "build_started_at": "2024-04-30T13:49:17Z",
     "run_id": "8897849179"
+  },
+  {
+    "hash": "964c74700b44f6c096675816b0050b3926869477",
+    "type": "pull_request",
+    "title": "Refuse the zero account for legacy blocks in block_create and remove the null public key",
+    "author": "pwojcikdev",
+    "body": "`public_key::null ()` was a random key made at startup, and `key == nullptr` compared a key with it. No code ever assigned it, so no key could equal it, and the `!= nullptr` asserts in the block constructors always held. This removes the null key, the comparison, those asserts and their test. `hardened_constants`, which held it, moves out of network_params into files of its own in secure and keeps the random value the endpoint hasher uses.\n\nOne caller depended on the comparison without naming it. `block_create` checks that a legacy send has a destination, and that a legacy open or change has a representative, with `account != 0`, and a literal `0` selects the comparison with nullptr over the one with a key. Since #3388 those checks have compared with the null key and always held, so a request that left the field out got a block for the zero account. They now test for the zero account itself, as the state block branch already does:\n- A legacy `send` without a `destination`, or with the zero account as one, is refused with the error for missing send fields.\n- A legacy `open` or `change` without a `representative`, or with the zero account as one, is refused the same way.\n- A `wallet` is searched for a key only when the request names an `account` other than the zero account, so a request with a `wallet` and no `account` needs a `key`.\n\nState blocks are not affected.\n\nWith the null key gone nano_lib no longer calls into secure, which a single-pass linker could resolve only when something else had pulled network_params in first.\n",
+    "draft": false,
+    "pull_request": 5375,
+    "label": "pwojcikdev:remove-null-public-key",
+    "created_at": "2026-12-17T04:34:28Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-17T04:43:06Z",
+    "run_id": null
   },
   {
     "hash": "964ed6e759fabfb5edb872aeea7896f06c5e5542",
@@ -39702,6 +39746,20 @@
     "run_id": "8346639292"
   },
   {
+    "hash": "9bb06b5bea273cd5d28c8d8f71a91554088c0f24",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Remove the confirmation height lookup that reports errors through a bool (#5374)\n\n* Remove the confirmation height lookup that reports errors through a bool\n\nThe confirmation height table had two lookups: one that filled a\nconfirmation_height_info passed by reference, zeroed it when nothing\nwas found and returned true on error, and one that returned an\noptional. Only the optional one is left, now const, and the ledger,\nthe election scheduler, the RPC handlers, the command line, the ledger\nvalidation and the tests use it. Callers that read a missing entry as\nheight zero take an empty confirmation_height_info in its place.\n\nA record that fails to deserialize now stops the node, as one in the\npending table does, where the removed lookup reported it as missing.\n\n* Return the raw block value from the block table as an optional\n\nThe block table's private block_raw_get filled a db_val passed by\nreference and left it empty when the block was missing. It now returns\nan optional, and get tells a missing block by it instead of by the\nsize of the value.\n\nA block record that is present but empty now stops the node, as any\nother block record that cannot be read already does; it used to be\nread as a missing block. Only put writes block records, so an empty\none means a damaged database.",
+    "pull_request": "5374",
+    "created_at": "2026-12-17T04:21:50Z",
+    "landed_at": "2026-12-17T04:21:50Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-17T04:43:06Z",
+    "run_id": null
+  },
+  {
     "hash": "9bb5164324567b158632612d2e70b9e3a0be81c4",
     "type": "pull_request",
     "pull_request": 4496,
@@ -39758,6 +39816,22 @@
     "build_started_at": "2024-03-09T12:18:32Z",
     "run_id": "8214449124",
     "landed_at": "2024-03-07T17:12:10Z"
+  },
+  {
+    "hash": "9bccb8dfa7a45797030d83cb1a42e5bd15ce5957",
+    "type": "pull_request",
+    "title": "Check encodings, digests and votes in the message fuzzer, and build the fuzzers in CI",
+    "author": "pwojcikdev",
+    "body": "Builds on #5375.\n\nThe message fuzz target only parsed, so it caught crashes but not a message with two encodings, which would let copies of a vote past the duplicate filter. Nothing built the fuzz targets either, so they could break unnoticed, and two of them had.\n\n**fuzz_messages** now checks every message the TCP path parses:\n- It serializes back to the bytes it was read from, or to the prefix it read for the types that leave room for newer fields. asc_pull_ack, bulk_pull and an asc_pull_req holding a full list of random block hashes are left out, since their parsers read some payloads they never write.\n- The duplicate filter gives it the same digest when written again, with other flags, and for a version 1 confirm_ack in the form RsNano sends, and finds in a vote_publish the body of the vote that parsed.\n- Every vote it carries is in a version this node reads, hashes, frames into what `serialized_size` and `framed_body` give, reads back as itself and holds no roots in version 1.\n\nA custom mutator makes the header declare the payload that follows after half of the mutations, so a payload that grew or shrank still parses whole.\n\n**fuzz_vote** reads each input as a framed vote, as a vote body after a hash count and a version, as a qualified hash and as a compact root. What reads must take exactly the bytes its frame or count describes and write them back, a version this node cannot read must be refused before anything hashes the vote, and a qualified root of either shape a block has must read back from its compact form.\n\n**Seeds:** `make_samples ()` moves from core_test to `nano::test::message_samples ()` in test_common and gains version 2 votes in every message that carries votes, the confirm_req vote version nibble, and the vote versions vote_req and vote_relay_req name, so the parser tests cover them too. `fuzz_seeds <dir>` writes the samples, plus copies a byte away from them, as corpora for both targets, and `nano/fuzzer_test/messages.dict` holds tokens for `-dict=`.\n\n**CI:** a Fuzzers workflow builds the fuzz targets on Linux with clang under ASan, through `ci/build-fuzzers.sh` and a `fuzzers` target, then `ci/run-fuzzers.sh` fuzzes each target for 5 minutes, all four at once: `fuzz_messages` and `fuzz_vote` from the seeds `fuzz_seeds` writes, with the dictionary, and the two older targets from an empty corpus. A finding fails the job, which then uploads each target's log and the inputs behind the findings. The first such run found that `account_decode`'s assert stopped one character short of its decoding table, which is fixed here with a test. A fuzzer build needs `NANO_TEST` for `fuzz_seeds`. `fuzz_bignum` and `fuzz_endpoint_parsing` compile again; they still included `nano/node/common.hpp`, which was renamed.\n\nTo run them, configure with `-DNANO_FUZZER_TEST=ON -DNANO_TEST=ON`, build `fuzzers`, then:\n\n```\nfuzz_seeds seeds\nfuzz_messages -dict=nano/fuzzer_test/messages.dict -max_len=66000 corpus seeds/fuzz_messages\nfuzz_vote -dict=nano/fuzzer_test/messages.dict corpus_vote seeds/fuzz_vote\n```\n\n**Link order:** `random_pool` gets a library of its own. `nano_ed25519` draws ed25519-donna's random bytes from it, and crypto_lib, where it was, comes before `nano_ed25519` on a link line, so a single-pass linker left it unresolved in `fuzz_bignum`. The other cycle the fuzz targets ran into, nano_lib calling into secure for the null public key, is removed in #5375.\n\nLeft for later:\n- Longer scheduled runs that keep their corpus between runs.\n- `fuzz_endpoint_parsing` trips a UBSan report inside `boost::lexical_cast<uint16_t>`, called from `nano::parse_port`, on input with non-digit bytes, so the job fuzzes under ASan only.\n",
+    "draft": false,
+    "pull_request": 5372,
+    "label": "pwojcikdev:vote-message-fuzzing",
+    "created_at": "2026-12-16T19:17:13Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-17T04:43:06Z",
+    "run_id": null
   },
   {
     "hash": "9be3ba7c826e9c890346b41a4efce158dba83f01",
