@@ -5025,6 +5025,22 @@
     "landed_at": "2024-01-08T23:00:56Z"
   },
   {
+    "hash": "14de7bbf74cb420265d281eadd92adaf2b15e7c3",
+    "type": "pull_request",
+    "title": "Report no websocket port while the listener is not listening",
+    "author": "pwojcikdev",
+    "body": "`nano::websocket::listener::listening_port ()` read the port from the acceptor, which throws while the acceptor is closed (before the listener runs and after it stops) and gives port 0 after a failed bind, where the acceptor is open but not bound. Only tests call it, after the node has started, so nothing hits this today.\n\nThe listener now stores the port in `run ()` once listening succeeds and clears it in `stop ()`, both under `sessions_mutex`. `listening_port ()` returns `std::optional<std::uint16_t>`, empty while the listener is not listening, and is now `const`. Test call sites read the port through `.value ()`.\n\nTests:\n- `websocket.port_reported_while_listening` (new): a listener reports no port before it runs; once it listens it reports a nonzero port that a client can connect to; a second listener on that port fails to bind and reports no port; a stopped listener reports no port.\n- `websocket.port_bound_at_start` now expects no port from a node that is built but not started, where it expected the throw.\n",
+    "draft": false,
+    "pull_request": 5378,
+    "label": "pwojcikdev:websocket-listening-port",
+    "created_at": "2026-12-18T17:09:52Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-18T23:03:59Z",
+    "run_id": null
+  },
+  {
     "hash": "14e4d7ebf0e0b197de1b57556936b56d46b0ee6d",
     "type": "commit",
     "created_at": "2023-02-14T13:29:52Z",
@@ -5541,6 +5557,22 @@
     "docker_tag": "gr0v1ty/nano-node:16c6bb9defeab14fc982366c7384f40fba051563",
     "build_started_at": "2024-03-05T15:35:05Z",
     "run_id": "8158915838"
+  },
+  {
+    "hash": "16d7045b88fba9825d7a75a79e87d53030d095b3",
+    "type": "pull_request",
+    "title": "Give HTTP callbacks a timeout and a limit in flight",
+    "author": "pwojcikdev",
+    "body": "An HTTP callback request had no deadline at any step, and nothing limited how many were in flight. A callback target that accepts the connection but never answers kept one socket and its handlers per confirmed block until the node stopped, and an address that does not answer connection attempts held each connect until the operating system gave up.\n\n- **Config:** the callback settings move into `nano::http_callbacks_config` (`node_config::http_callbacks`), like the other component configs; the `[node.httpcallback]` section keeps its keys.\n- **Timeout:** each connection attempt now runs on a `boost::beast::tcp_stream` whose timeout covers the connect, the request and the response. It is set by the new `[node.httpcallback] timeout` key, in milliseconds, 10 seconds by default, and 0 disables it. When it passes, the socket is closed and the step that was waiting counts as `timeout` under `http_callbacks_ec`, next to the existing `error_connecting`, `error_sending` or `error_completing`; `to_stat_detail` now maps Beast's own timeout error, which it counted as `other` before. A connect that times out still moves on to the next resolved address, with a timeout of its own. Each callback runs on one strand, so a stream's timeout handler never runs alongside its operations on the node's io threads.\n- **Limit in flight:** the new `[node.httpcallback] max_in_flight` key (256 by default) limits the callbacks under way at once. A callback holds its place from the confirmation until the end of its last connection attempt; a confirmation past the limit sends no callback, counts `overfill` under `http_callbacks` and logs a paced warning. 0 sends no callbacks at all.\n- **Logs:** callback failures are logged at most once every 15 seconds per kind of failure, and every time when the logger runs at debug; the stats still count each one.\n- **Error stats by category:** `to_stat_detail`, which every `*_ec` stat uses, switched on an error code's bare value as if every code were an errno value, so a code of another category could be counted under a coincidental errno, and on Windows, where asio reports socket errors as WSA codes, timeouts, resets and unreachable hosts all counted as `other`. It now looks at the category first: system and generic codes go through their default error condition, which holds the portable errno value on every platform, Beast's errors through a mapper of their own, and any other category counts as `other`. `EOPNOTSUPP` now counts as `not_supported` like `ENOTSUP`, which it equals only on Linux.\n\n`http_callbacks.timeout_unanswered` points the callbacks at a test listener that reads the request and never answers, and checks that the node closes the connection after a short timeout and counts it. `http_callbacks.max_in_flight` holds one callback open with a limit of one, checks that the next confirmation is dropped and counted, and that the place goes back once the target closes the first connection. The TOML tests cover both keys. `network_functions.error_stat_detail` checks the mapping of asio's socket errors, Beast's timeout, a code of another category whose value equals `ETIMEDOUT`, and a generic value no errno has.\n\nNot changed here: the address lookup has no timeout of its own.\n",
+    "draft": false,
+    "pull_request": 5381,
+    "label": "pwojcikdev:http-callback-timeout",
+    "created_at": "2026-12-18T18:13:09Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-18T23:03:59Z",
+    "run_id": null
   },
   {
     "hash": "16e5ccf20977c7e8bb8ef99a4bf9e97c42505e90",
@@ -6829,6 +6861,22 @@
     "build_started_at": "2024-03-04T12:43:27Z",
     "run_id": "8140364972",
     "landed_at": "2024-02-26T10:52:19Z"
+  },
+  {
+    "hash": "1b229860142c3da2533a6410b01a43c37ad161d3",
+    "type": "pull_request",
+    "title": "Require a byte order for every serialized integer",
+    "author": "pwojcikdev",
+    "body": "Serialization copied integers from host memory, so several wire fields followed the CPU's byte order: the header extensions, a keepalive peer's port, frontier_req's age and count, and the work of send, receive, open and change blocks. All of them are little endian on every machine that runs a node today. A vote's timestamp was converted to little endian when written but read back in host order.\n\n`nano::stream_writer` and `nano::stream_reader` in `nano/lib/stream.hpp` replace the `nano::stream` alias, `vectorstream`, `bufferstream` and the free `read` / `write` helpers. Both take bytes as they are: a single byte, a non-empty `std::array` of bytes, or a number type that is nothing but its `bytes` member, which is what they copy. An integer or enum class wider than a byte needs a `std::endian`, the rule `nano::blake2b::update` already follows: the overload without one is deleted, and anything else, such as the memory of a struct or a plain enum, does not compile.\n\n- The writer owns its vector and hands it over with `release ()`, which leaves it empty and throws if the bytes it still buffers cannot be appended. A caller that opened a vectorstream in a scope opens a writer of the same name there and releases its bytes as the scope's last step.\n- The reader parses a span and knows how much is left. `try_read` returns an optional, and `read_bytes` checks a run's length against what is left before it allocates. A read past the end throws and consumes nothing. A reader over an empty span is at its end.\n- Boost's stream buffers stay inside both classes.\n\nEvery codec, database value, test and fuzz target goes through the two classes, and each integer wider than a byte names its order. No byte changes on a little-endian machine:\n\n- little endian for the fields listed above, and for the vote timestamp when it is read as well;\n- big endian where the code converted already;\n- `std::endian::native` for the integers the database keeps in the byte order of the machine, in `account_info` and `confirmation_height_info`, and in `unchecked_info`, whose serialization nothing calls any more.\n\nKnown-answer tests pin the serialized bytes of the message header and type, every message payload, the five block types, the framed vote in both versions, the bytes a handshake response signs, and every value the ledger store keeps, with the sideband in its current and its version 25 layout. Further tests read every message payload, block body and version 2 vote at each length short of its whole and expect it refused. Both come first in the branch, written against the code before the conversion, so the conversion has to keep every byte and every refusal.\n\nSmaller changes on the way: bulk_pull writes and reads its count block field by field, `db_val`'s conversion to an integer gives 0 for a value shorter than eight bytes instead of an uninitialized one, and the functions the conversion edits lose their `_a` parameter suffixes, constructors aside.\n",
+    "draft": false,
+    "pull_request": 5382,
+    "label": "pwojcikdev:stream-byte-order",
+    "created_at": "2026-12-18T18:33:36Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-18T23:03:59Z",
+    "run_id": null
   },
   {
     "hash": "1b66c9cabdc9146788a2490200388ea511688919",
@@ -18375,6 +18423,22 @@
     "docker_tag": "gr0v1ty/nano-node:485a104a30e1be447063ed4fbfb64136a012a00a",
     "build_started_at": "2024-04-18T13:22:10Z",
     "run_id": "8738721240"
+  },
+  {
+    "hash": "486df6836a1ba4c488cc34a40bba2897c525fbe7",
+    "type": "pull_request",
+    "title": "Drop tasks posted to a thread pool that is not running",
+    "author": "pwojcikdev",
+    "body": "`nano::thread_pool::post` and `post_delayed` failed a release assert for a task posted to a pool that had not started, while a task posted after the pool stopped was silently dropped. The assert dates from when the pool created its threads in its constructor; since they moved into `start ()`, a post before start reaches it. A task that never runs corrupts nothing.\n\n- `post` and `post_delayed` run the task while the pool is running, and otherwise drop it and count it in `dropped_tasks ()`, which `container_info` reports as `dropped`.\n- A post to a pool that has not started yet still trips a `debug_assert`, so the mistake shows in Debug builds.\n- `stop ()` marks a pool that never started as stopped, so it drops later tasks too. A node that is built and stopped without starting, such as the inactive node behind the CLI commands, stops its components' pools that way.\n- New tests: `thread_pool.post_after_stop` and `thread_pool.post_after_stop_never_started`. A post before start has no test, since it trips the `debug_assert` in Debug builds.\n",
+    "draft": false,
+    "pull_request": 5380,
+    "label": "pwojcikdev:thread-pool-drop-when-not-running",
+    "created_at": "2026-12-18T18:07:16Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-18T23:03:59Z",
+    "run_id": null
   },
   {
     "hash": "4876e450b55ed9cfd1520b715c56e697faa43b73",
@@ -45410,6 +45474,22 @@
     "landed_at": "2023-05-31T12:31:17Z"
   },
   {
+    "hash": "b1e2ca4cc87fc0fab486c9dd5c280dc80f830e1a",
+    "type": "pull_request",
+    "title": "Refuse epoch blocks and blocks of unopened accounts whose previous block belongs to another account",
+    "author": "pwojcikdev",
+    "body": "A block whose previous block belongs to another account can never follow that block. #5305 refuses such a state block of an open account with `block_position`. This does the same for epoch blocks and for blocks of an account that is not open yet, which were reported as a fork, as waiting for a block that is already there, or applied.\n\n## State blocks\n\nA state block of an account that is not open yet has no previous block. One that names a previous block was reported as waiting for it (`gap_previous`) whether or not that block was in the ledger, and stayed in the unchecked map for a block that had already arrived. It is now reported as `block_position` when the previous block is in the ledger, and waits as before when it is not, since that block can still be one of the account's own. This takes one lookup for a block of an unknown account that names a previous block.\n\n## Epoch blocks\n\nAn epoch block of an open account that names another account's block was reported as a fork, where a state block in that place is now refused. Only an epoch block that does not follow the head reads the owner of its previous block, so one that follows the head takes no additional lookup.\n\nAn epoch block for an account that is not open yet cannot name a previous block. The state handler already asked a first block for a zero previous and the epoch handler did not, so such a block opened the account on top of another account's block. It is now reported as `block_position`; a previous block that is not in the ledger is reported as a gap before the handler runs. This is the one change here that refuses a block the ledger used to apply. The ledger validation in `nano_node --debug_validate_blocks` already treats a first block with a previous block as an error.\n\n## Naming\n\nThe optional returned by the account table's lookup is renamed from `entry` to `stored_info` wherever it is read beside `info`, its value with an empty fallback: in the ledger processor, the `ledger` RPC, the Qt wallet and a store test.\n\n## Tests\n\n- `ledger.state_predecessor_other_account_epoch`: an epoch block of an open account on top of another account's open block, legacy send and head state block, and on top of earlier blocks of its own account, which are still forks.\n- `ledger.state_predecessor_other_account_open`: a state block of an account that is not open yet, naming another account's block, a pruned block, and a block of its own that has not arrived.\n- `ledger.state_predecessor_other_account_epoch_open`: an epoch block of an account that is not open yet naming another account's head, and the same block without a previous block, which opens the account.\n- `block_processor.predecessor_other_account_not_kept`: such a block of an unopened account is not kept in the unchecked map, while one whose previous block has not arrived is, and lands once it does.\n",
+    "draft": false,
+    "pull_request": 5377,
+    "label": "pwojcikdev:ledger-position-checks",
+    "created_at": "2026-12-18T16:08:06Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-18T23:03:59Z",
+    "run_id": null
+  },
+  {
     "hash": "b2108b71aae62f8dcea0fc7c7a1d47a2cc85459d",
     "type": "commit",
     "author": "pwojcikdev",
@@ -45989,6 +46069,22 @@
     "docker_tag": "gr0v1ty/nano-node:b462795efd11bc6263839a9ca873794e67a0d843",
     "build_started_at": "2026-11-12T22:46:32Z",
     "run_id": "43332939356"
+  },
+  {
+    "hash": "b46f9d6cfcd575e0ede99fb084933f8c80e6757e",
+    "type": "pull_request",
+    "title": "Start HTTP callbacks ahead of the cementing set",
+    "author": "pwojcikdev",
+    "body": "`nano::http_callbacks` registers its `block_confirmed` observer in its constructor, and the observer posts each confirmation to the component's worker pool, which only starts in `http_callbacks::start ()`. `node::start ()` started the cementing set, whose notifications report confirmed blocks, before the callbacks, so a block confirmed while the node was starting could be posted to a pool that had not started, which fails the release assert in `nano::thread_pool::post`.\n\nThe node now starts the callbacks before the cementing set. `active_elections` already relies on the same order: its cementing observer posts to its own pool, which starts in `active_elections::start ()`.\n\nNo test covers the order of the two start calls, since nothing can place a confirmation between them deterministically.\n",
+    "draft": false,
+    "pull_request": 5379,
+    "label": "pwojcikdev:http-callbacks-start-order",
+    "created_at": "2026-12-18T18:07:13Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-18T23:03:59Z",
+    "run_id": null
   },
   {
     "hash": "b4a7858894d9bcd950931f3a5ba26cac9980c038",
