@@ -398,6 +398,22 @@
     "run_id": "8308543060"
   },
   {
+    "hash": "01cf36fb44f35d9e77216536c87aa8111c85719b",
+    "type": "pull_request",
+    "title": "Run the websocket listener's accept loop as a task",
+    "author": "pwojcikdev",
+    "body": "Builds on #5378.\n\nThe websocket listener accepted connections through a chain of callbacks: each accept started the next from its completion handler on any io thread, a timer held back the next accept after a failed one, and `sessions_mutex` kept all of that apart from `stop ()` on the node's thread. This moves it to the model the peering listener uses, with the loop itself shared.\n\n- `nano::async::accept_loop<Protocol>` (`nano/lib/asio/accept_loop.hpp`, with `tcp_accept_loop` for TCP) accepts connections on a listening acceptor until the coroutine running it is cancelled, and hands each one to the handler given to `run ()`, on the io_context's own executor. The handler needs only `on_accept` and `on_accept_error`, called by name and checked by the `accept_loop_handler` concept. A failed accept goes to the handler too, and the loop waits for the retry delay set in `accept_loop_params` before it accepts again. A cancelled accept ends the loop without being reported, and the cancellation is looked up before each accept, so one that arrives between two accepts cannot leave the next accept waiting forever. The loop also turns the acceptor's `enable_connection_aborted` option on and accepts again at once after a connection its peer aborted: asio would otherwise retry that accept on its own, and on Windows its retry misses a cancellation that arrives meanwhile, which would leave `stop ()` waiting for another connection.\n- The websocket listener runs that loop as a `nano::async::task` on a strand of its own and is its handler: it creates the session, and counts and logs a failed accept as before, and it drops a connection accepted as it stops. The wait after a failure is still `accept_retry_delay`. `stop ()` cancels the task and waits for it to end, then closes the acceptor and the sessions. `sessions_mutex` guards the sessions and the port, and a mutex of its own that the loop never takes keeps `run ()` and `stop ()` apart. `accept_timer`, the shared socket member and the public `on_accept (error_code)` are gone.\n\nThe loop's tests drive it with an acceptor that never listened, on which every accept fails at once, so they need no hook in the listener. They replace the two websocket tests that injected a failure through `on_accept (error_code)`. Websocket tests that build a listener outside a node now run it on an io_context of its own with one thread, since stopping a listener waits for its accept loop to end.\n",
+    "draft": false,
+    "pull_request": 5383,
+    "label": "pwojcikdev:websocket-accept-loop",
+    "created_at": "2026-12-18T23:18:41Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-18T23:37:47Z",
+    "run_id": null
+  },
+  {
     "hash": "01d1afb39b3e3157a050c10d56d8e9e4f6c5bde8",
     "type": "commit",
     "author": "pwojcikdev",
@@ -5035,7 +5051,7 @@
     "label": "pwojcikdev:websocket-listening-port",
     "created_at": "2026-12-18T17:09:52Z",
     "built_at": null,
-    "build_status": null,
+    "build_status": "building",
     "docker_tag": null,
     "build_started_at": "2026-12-18T23:03:59Z",
     "run_id": null
