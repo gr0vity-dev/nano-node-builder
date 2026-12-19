@@ -19835,6 +19835,22 @@
     "run_id": "6773809432"
   },
   {
+    "hash": "4da9e622aafc0247ba4c498fc08e2fc6f4113327",
+    "type": "pull_request",
+    "title": "Give HTTP callbacks a timeout and a limit in flight",
+    "author": "pwojcikdev",
+    "body": "An HTTP callback request had no deadline at any step, and nothing limited how many were in flight. A callback target that accepts the connection but never answers kept one socket and its handlers per confirmed block until the node stopped, and an address that does not answer connection attempts held each connect until the operating system gave up.\n\n- **Config:** the callback settings move into `nano::http_callbacks_config` (`node_config::http_callbacks`), like the other component configs; the `[node.httpcallback]` section keeps its keys.\n- **Timeout:** each connection attempt now runs on a `boost::beast::tcp_stream` whose timeout covers the connect, the request and the response. It is set by the new `[node.httpcallback] timeout` key, in milliseconds, 10 seconds by default, and 0 disables it. When it passes, the socket is closed and the step that was waiting counts as `timeout` under `http_callbacks_ec`, next to the existing `error_connecting`, `error_sending` or `error_completing`; `to_stat_detail` now maps Beast's own timeout error, which it counted as `other` before. A connect that times out still moves on to the next resolved address, with a timeout of its own. Each callback runs on one strand, so a stream's timeout handler never runs alongside its operations on the node's io threads.\n- **Limit in flight:** the new `[node.httpcallback] max_in_flight` key (256 by default) limits the callbacks under way at once. A callback holds its place from the confirmation until the end of its last connection attempt; a confirmation past the limit sends no callback, counts `overfill` under `http_callbacks` and logs a paced warning. 0 sends no callbacks at all.\n- **Logs:** callback failures are logged at most once every 15 seconds per kind of failure, and every time when the logger runs at debug; the stats still count each one.\n- **Error stats by category:** `to_stat_detail`, which every `*_ec` stat uses, switched on an error code's bare value as if every code were an errno value, so a code of another category could be counted under a coincidental errno, and on Windows, where asio reports socket errors as WSA codes, timeouts, resets and unreachable hosts all counted as `other`. It now looks at the category first: system and generic codes go through their default error condition, which holds the portable errno value on every platform, Beast's errors through a mapper of their own, and any other category counts as `other`. `EOPNOTSUPP` now counts as `not_supported` like `ENOTSUP`, which it equals only on Linux.\n\n`http_callbacks.timeout_unanswered` points the callbacks at a test listener that reads the request and never answers, and checks that the node closes the connection after a short timeout and counts it. `http_callbacks.max_in_flight` holds one callback open with a limit of one, checks that the next confirmation is dropped and counted, and that the place goes back once the target closes the first connection. The TOML tests cover both keys. `network_functions.error_stat_detail` checks the mapping of asio's socket errors, Beast's timeout, a code of another category whose value equals `ETIMEDOUT`, and a generic value no errno has.\n\nNot changed here: the address lookup has no timeout of its own.\n",
+    "draft": false,
+    "pull_request": 5381,
+    "label": "pwojcikdev:http-callback-timeout",
+    "created_at": "2026-12-18T18:13:09Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-19T01:59:08Z",
+    "run_id": null
+  },
+  {
     "hash": "4daa8b52af7dd15a581d6b0c2d1488e4479014c0",
     "type": "commit",
     "author": "pwojcikdev",
