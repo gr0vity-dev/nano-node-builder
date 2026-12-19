@@ -42287,6 +42287,22 @@
     "landed_at": "2024-03-21T20:20:10Z"
   },
   {
+    "hash": "a47f4636c10231fe39aad827ad80258429d64f26",
+    "type": "pull_request",
+    "title": "Drop tasks posted to a thread pool that is not running",
+    "author": "pwojcikdev",
+    "body": "`nano::thread_pool::post` and `post_delayed` failed a release assert for a task posted to a pool that had not started, while a task posted after the pool stopped was silently dropped. The assert dates from when the pool created its threads in its constructor; since they moved into `start ()`, a post before start reaches it. A task that never runs corrupts nothing.\n\n- `post` and `post_delayed` run the task while the pool is running, and otherwise drop it and count it in `dropped_tasks ()`, which `container_info` reports as `dropped`.\n- A post to a pool that has not started yet still trips a `debug_assert`, so the mistake shows in Debug builds.\n- `stop ()` marks a pool that never started as stopped, so it drops later tasks too. A node that is built and stopped without starting, such as the inactive node behind the CLI commands, stops its components' pools that way.\n- New tests: `thread_pool.post_after_stop` and `thread_pool.post_after_stop_never_started`. A post before start has no test, since it trips the `debug_assert` in Debug builds.\n",
+    "draft": false,
+    "pull_request": 5380,
+    "label": "pwojcikdev:thread-pool-drop-when-not-running",
+    "created_at": "2026-12-18T18:07:16Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-19T07:32:58Z",
+    "run_id": null
+  },
+  {
     "hash": "a48adc29ecf72d2f22aad046f51ff2efcadc0839",
     "type": "commit",
     "author": "clemahieu",
@@ -50374,6 +50390,22 @@
     "docker_tag": "gr0v1ty/nano-node:c6ef58b54850927f25d6506d5fc0c9e8032724b6"
   },
   {
+    "hash": "c6f319e787c27f1d769bb9e63e1319e2b86445b9",
+    "type": "pull_request",
+    "title": "Run the websocket listener's accept loop as a task",
+    "author": "pwojcikdev",
+    "body": "Builds on #5378.\n\nThe websocket listener accepted connections through a chain of callbacks: each accept started the next from its completion handler on any io thread, a timer held back the next accept after a failed one, and `sessions_mutex` kept all of that apart from `stop ()` on the node's thread. This moves it to the model the peering listener uses, with the loop itself shared.\n\n- `nano::async::accept_loop<Protocol>` (`nano/lib/asio/accept_loop.hpp`, with `tcp_accept_loop` for TCP) accepts connections on a listening acceptor until the coroutine running it is cancelled, and hands each one to the handler given to `run ()`, on the io_context's own executor. The handler needs only `on_accept` and `on_accept_error`, called by name and checked by the `accept_loop_handler` concept. A failed accept goes to the handler too, and the loop waits for the retry delay set in `accept_loop_params` before it accepts again. A cancelled accept ends the loop without being reported, and the cancellation is looked up before each accept, so one that arrives between two accepts cannot leave the next accept waiting forever. The loop also turns the acceptor's `enable_connection_aborted` option on and accepts again at once after a connection its peer aborted: asio would otherwise retry that accept on its own, and on Windows its retry misses a cancellation that arrives meanwhile, which would leave `stop ()` waiting for another connection.\n- The websocket listener runs that loop as a `nano::async::task` on a strand of its own, through a private adapter that hands the loop's connections and failed accepts to the listener's own methods: it creates the session, and counts and logs a failed accept as before, and it drops a connection accepted as it stops. The wait after a failure is still `accept_retry_delay`. `stop ()` cancels the task and waits for it to end, then closes the acceptor and the sessions. `sessions_mutex` guards the sessions and the port, and a mutex of its own that the loop never takes keeps `run ()` and `stop ()` apart. `accept_timer`, the shared socket member and the public `on_accept (error_code)` are gone.\n\nThe loop's tests drive it with an acceptor that never listened, on which every accept fails at once, so they need no hook in the listener. They replace the two websocket tests that injected a failure through `on_accept (error_code)`. Websocket tests that build a listener outside a node now run it on an io_context of its own with one thread, since stopping a listener waits for its accept loop to end.\n",
+    "draft": false,
+    "pull_request": 5383,
+    "label": "pwojcikdev:websocket-accept-loop",
+    "created_at": "2026-12-18T23:18:41Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-19T07:32:58Z",
+    "run_id": null
+  },
+  {
     "hash": "c6f88b7162f9cbd54fe5e8b70ed46a73e1fc0d96",
     "type": "pull_request",
     "title": "Stats overhaul",
@@ -55229,6 +55261,20 @@
     "build_started_at": "2024-03-12T11:53:24Z",
     "run_id": "8248315120",
     "landed_at": "2024-03-12T11:50:33Z"
+  },
+  {
+    "hash": "da4fa296e6eab9a3bf1307e251b478fa35f1daf3",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Refuse epoch blocks and blocks of unopened accounts whose previous block belongs to another account (#5377)\n\n* Refuse an epoch block with a previous block on an unopened account\n\nAn epoch block for an account that is not open yet has no previous\nblock. The state handler already asks a first block for a zero\nprevious, while the epoch handler checked only the representative in\nthat case. It now reports a block that names a previous block as being\nin the wrong position: a previous block that is in the ledger belongs\nto another account, and one that is not is reported as a gap before\nthe handler runs.\n\nThe ledger validation in nano_node --debug_validate_blocks already\ntreats a first block with a previous block as an error.\n\n* Refuse an epoch block whose previous block belongs to another account\n\nAn epoch block of an open account that names a block of another\naccount as its previous block can never follow that block. It was\nreported as a fork, since the previous block exists and is not the\naccount's head. It is now reported as being in the wrong position, as\na state block in that place already is.\n\nOnly an epoch block that does not follow the head reads the owner of\nits previous block, so a block that follows the head takes no\nadditional lookup.\n\n* Refuse a state block with a known previous block on an unopened account\n\nA state block for an account that is not open yet has no previous\nblock. One that names a previous block was reported as a gap and kept\nuntil that block arrived, whether or not it was in the ledger already.\nA previous block that is in the ledger belongs to another account and\nwill not arrive again, so the block is now reported as being in the\nwrong position. A previous block that is not in the ledger can still\nbe one of the account's own, and such a block waits for it as before.\n\nA block of an unknown account that names a previous block takes one\nmore lookup for this.\n\n* Name the account table's optional lookup result stored_info\n\nWhere the account table's lookup is read as an optional and then as\ninfo with an empty fallback, the optional was named entry. It is now\nstored_info: the account's info as the table holds it, if the account\nis open. This covers the ledger processor, the ledger RPC, the Qt\nwallet and a store test.",
+    "pull_request": "5377",
+    "created_at": "2026-12-19T02:56:49Z",
+    "landed_at": "2026-12-19T02:56:49Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-19T07:32:58Z",
+    "run_id": null
   },
   {
     "hash": "da51912bcf37c8d80af8aa75f5411d9ae1b6be1f",
