@@ -20368,6 +20368,22 @@
     "run_id": "9017852098"
   },
   {
+    "hash": "501183a9e24bb6fa6e18e3a89e577a31bf573efa",
+    "type": "pull_request",
+    "title": "Count rollbacks and process outcomes in the ledger",
+    "author": "pwojcikdev",
+    "body": "The ledger stats were partly counted by the ledger's callers. The block processor counted `ledger.rollback` and `ledger.rollback_failed` for its forced fork replacements only, while the bounded backlog counted its rollbacks under its own type alone. Of the process outcomes, the block processor counted `gap_previous`, `gap_source`, `old` and `fork`, and only for the blocks it processed. The ledger now counts its own operations, for every caller.\n\n### Rollbacks\n\n`ledger::rollback` counts every rollback a caller asks for as `ledger.rollback` or `ledger.rollback_failed`. The blocks depending on a send are rolled back through nested calls, so only the outermost call counts, and a rollback that removes a chain of dependents is still counted once. Rollbacks by the bounded backlog now show up under the ledger type too; the backlog keeps its own `bounded_backlog.rollback` and `rollback_failed` counters.\n\nThe block processor counts a forced fork replacement as the new `block_processor.forced_rollback` or `forced_rollback_failed`, so fork resolution keeps a counter of its own.\n\n### Process outcomes\n\n`ledger::process` counts every outcome under the ledger type with the outcome's own detail, so `progress` and every refusal are counted too, for every caller: the block processor, `node::process` and the CLI. The block processor no longer counts process outcomes under the ledger type.\n\n### Tests\n\n- `ledger.rollback_counted_once`: a rollback whose dependent in another account goes through a nested call is counted once, both when it succeeds and when the nested call fails on a cemented block.\n- `ledger.process_outcomes_counted`: `gap_previous`, `gap_source`, `progress`, `bad_signature`, `old` and `fork` are each counted once.\n- `block_processor.forced_rollback_in_batch` now checks that a forced replacement is one ledger rollback and one forced rollback, and that its notification is counted.\n- `ledger_cement.conflict_rollback_cemented` now checks that the failed replacement is also counted as a failed forced rollback.\n\n### Changed stats\n\n- `ledger.rollback` and `ledger.rollback_failed` now include the bounded backlog's rollbacks.\n- `ledger.*` process outcomes now include `progress` and every refusal, from every caller.\n- New: `block_processor.forced_rollback` and `block_processor.forced_rollback_failed`.\n",
+    "draft": false,
+    "pull_request": 5384,
+    "label": "pwojcikdev:ledger-counts-own-stats",
+    "created_at": "2026-12-21T18:19:45Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-21T22:45:40Z",
+    "run_id": null
+  },
+  {
     "hash": "502e4a7a97b96236876b0809818432128f869993",
     "type": "pull_request",
     "title": "Rename enum `nano::tables` to `nano::store::table`",
@@ -61163,6 +61179,22 @@
     "run_id": "7698577432"
   },
   {
+    "hash": "f04a1c8717d25d3533ad361a09f7ac91002961f0",
+    "type": "pull_request",
+    "title": "Report a connect's outcome once the attempt is over",
+    "author": "pwojcikdev",
+    "body": "Follow-up to #5287.\n\n`tcp_listener::connect` reported success as soon as the TCP connection was up and returned whether this node refused the connect itself. A caller learned nothing about the handshake, had to handle a refusal through both the return value and the callback, and a handshake that ended without a channel left only a stat and a debug line behind.\n\n### Connect outcome\n\n- `tcp_listener::connect` and `tcp_channels::start_tcp` return nothing. The optional callback runs once, when the attempt is over: at once when this node refuses the connect or the TCP connect fails, and after the handshake otherwise. An empty error code means the handshake made a channel, and that channel is registered by the time the callback runs.\n- A refusal by this node carries an `error_network` code, with new `max_attempts` and `max_attempts_per_ip` codes for the attempt limits. A refusal made before any socket is opened reaches the callback before `connect` returns, once the listener has let go of its lock. A refusal when the connected socket is admitted arrives once the attempt is over, like any other outcome.\n- The listener hands the callback to the connection's `tcp_server`, which starts in `admit`. `serve` runs the connection in two phases, the handshake and then realtime messages, each through `settle`. Between them it reports how the handshake ended, its status, a socket error or an exception, and lets go of the callback, so nothing the callback captured outlives the handshake. A scope guard closes the socket however `serve` ends.\n- `network::merge_peer` still releases the reachout when its callback hears an `error_network` refusal, and returns true once the merge is initiated. The preconfigured peer reachout logs a peer it is already connected to at debug instead of as a failure.\n\n### Handshake reasons\n\n- New `nano::transport::handshake_status` names how a handshake went: still going, switched to realtime, or why it ended (unreadable message, another network, outdated version, unsupported handshake version, own node id, another genesis, a response to no query, bad signature, realtime disabled, refused by the channels, duplicate channel, occupied endpoint, incomplete). It replaces `tcp_server`'s private `abort`/`handshake`/`realtime` enum, and the server logs the reason with an aborted handshake.\n- `network::verify_handshake_response` becomes `check_handshake_response` and returns a `network::handshake_verdict`.\n- `tcp_channels::channel_result` becomes `nano::transport::admission_result`, which tells a live channel to the same node (`duplicate`) apart from an endpoint or node id still held by another or by a dead channel waiting for purge (`occupied`).\n- New `nano::error_handshake` codes, reached only through `to_error_code`, which the server calls where the callback fires.\n\n### Groundwork\n\n- `close_async` becomes `async_close` on the socket, the server and the channel, named like the socket's `async_connect`, `async_read` and `async_write`. It takes an optional callback that runs once the socket is closed.\n- `tcp_server`'s helpers are named for what they do: `serve`, `read_message`, `read_bytes`, `send_handshake_query` and `switch_to_realtime`.\n- `nano::async::settle` hands back what the coroutine returned as an `io_result`, where it reported only the error code.\n- Boost.Scope joins the build for the scope guard.\n\n### Tests\n\n- `tcp_listener.connect_callback_reports_*`: success with the channel already registered, a port nothing listens on, own node id, wrong network, duplicate channel, a peer hanging up mid-handshake, and a connect after stop.\n- `tcp_listener.connect_callback_released_after_handshake`: what the callback captured is released once it has run, while the channel lives on.\n- `network.check_handshake_response` asserts each verdict, and `network.merge_peer_refused_locally` sees the refusal reach the callback before the merge returns.\n- `tcp_channels.create_duplicate_node_id` pins `duplicate` against `occupied`.\n- Mapper tables: `network.to_handshake_status`, `tcp_server.to_handshake_status`, `tcp_server.to_error_code`.\n- `socket.async_close`, and `async.settle_returned` checks a returned value.\n- `peer_blocklist.address_outbound` reads the refusal from the callback.\n\n### Next\n\nTwo follow-ups build on this one: deadlines for the connect and the handshake that report a timeout to the callback, and reachout handles with a doubling backoff for failed attempts.\n\n",
+    "draft": false,
+    "pull_request": 5364,
+    "label": "pwojcikdev:connect-outcome-reporting",
+    "created_at": "2026-12-13T17:57:37Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-21T22:45:40Z",
+    "run_id": null
+  },
+  {
     "hash": "f0677e4129769b35f348330596367e41f359fcc0",
     "type": "pull_request",
     "title": "Block checker",
@@ -61867,6 +61899,22 @@
     "docker_tag": "gr0v1ty/nano-node:f30ffa3eba61099a6d8f66d247ec937cd60a358a",
     "build_started_at": "2026-06-16T17:29:13Z",
     "run_id": "27645708106"
+  },
+  {
+    "hash": "f3104be3f38e2f16c3781a8622e52cb3d1b1a551",
+    "type": "pull_request",
+    "title": "Give HTTP callbacks a timeout and a limit in flight",
+    "author": "pwojcikdev",
+    "body": "An HTTP callback request had no deadline at any step, and nothing limited how many were in flight. A callback target that accepts the connection but never answers kept one socket and its handlers per confirmed block until the node stopped, and an address that does not answer connection attempts held each connect until the operating system gave up.\n\n- **Names:** the component's files are renamed from `rpc_callbacks.cpp` and `.hpp` to `http_callbacks.cpp` and `.hpp`, after its class, and its request step from `do_rpc_callback` to `do_http_callback`.\n- **Config:** the callback settings move into `nano::http_callbacks_config` (`node_config::http_callbacks`), like the other component configs; the `[node.httpcallback]` section keeps its keys.\n- **Timeout:** each connection attempt now runs on a `boost::beast::tcp_stream` whose timeout covers the connect, the request and the response. It is set by the new `[node.httpcallback] timeout` key, in milliseconds, 10 seconds by default, and 0 disables it. When it passes, the socket is closed and the step that was waiting counts as `timeout` under `http_callbacks_ec`, next to the existing `error_connecting`, `error_sending` or `error_completing`; `to_stat_detail` now maps Beast's own timeout error, which it counted as `other` before. A connect that times out still moves on to the next resolved address, with a timeout of its own. Each callback runs on one strand, so a stream's timeout handler never runs alongside its operations on the node's io threads.\n- **Limit in flight:** the new `[node.httpcallback] max_in_flight` key (10000 by default) limits the callbacks under way at once. A callback holds its place from the confirmation until the end of its last connection attempt; a confirmation past the limit sends no callback, counts `overfill` under `http_callbacks` and logs a paced warning. 0 sends no callbacks at all.\n- **Logs:** callback failures are logged at most once every 15 seconds per kind of failure, and every time when the logger runs at debug; the stats still count each one.\n- **Error stats by category:** `to_stat_detail`, which every `*_ec` stat uses, switched on an error code's bare value as if every code were an errno value, so a code of another category could be counted under a coincidental errno, and on Windows, where asio reports socket errors as WSA codes, timeouts, resets and unreachable hosts all counted as `other`. It now looks at the category first: system and generic codes go through their default error condition, which holds the portable errno value on every platform, Beast's errors through a mapper of their own, and any other category counts as `other`. `EOPNOTSUPP` now counts as `not_supported` like `ENOTSUP`, which it equals only on Linux.\n\n`http_callbacks.timeout_unanswered` points the callbacks at a test listener that reads the request and never answers, and checks that the node closes the connection after a short timeout and counts it. `http_callbacks.max_in_flight` holds one callback open with a limit of one, checks that the next confirmation is dropped and counted, and that the place goes back once the target closes the first connection. The TOML tests cover both keys. `network_functions.error_stat_detail` checks the mapping of asio's socket errors, Beast's timeout, a code of another category whose value equals `ETIMEDOUT`, and a generic value no errno has.\n\nNot changed here: the address lookup has no timeout of its own.\n",
+    "draft": false,
+    "pull_request": 5381,
+    "label": "pwojcikdev:http-callback-timeout",
+    "created_at": "2026-12-18T18:13:09Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-21T22:45:40Z",
+    "run_id": null
   },
   {
     "hash": "f3169bb0e56a7839da6ce496bc6f6fc094974f5e",
