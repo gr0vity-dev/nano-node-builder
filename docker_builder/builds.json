@@ -31640,6 +31640,20 @@
     "landed_at": "2023-08-31T19:01:56Z"
   },
   {
+    "hash": "7b6d258789bc2ee11ae722d56ee66dfcd8a95f66",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Require a byte order for every serialized integer (#5382)\n\n* Pin the serialized bytes of messages, blocks, votes and stored values\n\nKnown-answer tests serialize fixed values and compare every byte, then\nparse the same bytes back: one per message layout, one per block type,\nthe framed vote in both versions, the bytes a handshake response signs,\nand each value the ledger store keeps, with the sideband in its current\nand its version 25 layout. They hold the wire and database formats in\nplace while the stream layer underneath is reworked.\n\nnano::test::to_hex and from_hex carry the expected bytes as hex. The\nblake2b suite's own copy of to_hex moves over to them.\n\n* Test that messages, blocks and votes cut short are refused\n\nEvery payload of the message samples, every block body and a version 2\nvote, framed and bare, is read at each length short of its whole, and\neach must be refused, field boundaries included. A bulk_pull whose\ncount block does not start with a zero byte is refused too.\n\n* Add stream_writer and stream_reader with explicit byte order\n\nA writer serializes into a vector it owns and hands the bytes over\nthrough release (). A reader parses a span of bytes. Both take bytes as\nthey are: a single byte, a non-empty std::array of bytes, or a number\ntype that is nothing but its bytes member, which is what they copy. An\ninteger or enum class wider than a byte needs a std::endian, the rule\nnano::blake2b already has, and anything else, such as the memory of a\nstruct or a plain enum, does not compile.\n\nThe reader knows how much is left from the start, at_end () reads\nnothing, a null span is a stream at its end, a run of bytes is checked\nagainst what is left before it is allocated, and a read past the end\ntakes nothing. release () throws when the bytes the writer still\nbuffers cannot be appended.\n\nNothing uses the two classes yet.\n\n* Serialize through stream_writer and stream_reader\n\nEvery codec writes to a nano::stream_writer and reads from a\nnano::stream_reader: messages, blocks, votes, and the database keys\nand values that serialize. A caller that opened a vectorstream in a\nscope opens a writer of the same name there and moves the bytes out\nwith release () as the last step of that scope. A caller that opened\na bufferstream puts a reader over a span.\n\nEach integer wider than a byte now states its byte order. No byte\nchanges on a machine that runs a node today:\n- little endian for the header extensions, a keepalive peer's port,\n  frontier_req's age and count, and the work of send, receive, open\n  and change blocks, which were copied as host memory;\n- little endian for a vote's timestamp on reading too, where only the\n  write converted;\n- big endian where the code converted already;\n- std::endian::native for the database values kept as host memory in\n  account_info, unchecked_info and confirmation_height_info.\n\nbulk_pull writes its count block field by field. The parameters of\nthe functions this touches lose their _a suffix, constructors aside.\nA test that streamed an endpoint_key as its memory goes through\ndb_val, which is how the key is stored. Files that used the assert\nmacros through stream.hpp include assert.hpp themselves.\n\n* Remove the stream alias and its free read and write functions\n\nNothing uses nano::stream, vectorstream, bufferstream or the free\nread, write, try_read, at_end and big endian helpers any more, so\nstream.hpp keeps only the writer, the reader and their concepts.",
+    "pull_request": "5382",
+    "created_at": "2026-12-20T20:12:56Z",
+    "landed_at": "2026-12-20T20:12:56Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-21T06:20:57Z",
+    "run_id": null
+  },
+  {
     "hash": "7b7491ffb185ff233251a4da4e3bd25825b2a89a",
     "type": "pull_request",
     "title": "Refine crawler navigation API",
