@@ -4612,6 +4612,22 @@
     "run_id": "14525924686"
   },
   {
+    "hash": "1354a455cecf7f12d6a076efc5bd11ff57e546eb",
+    "type": "pull_request",
+    "title": "Throw when bytes do not parse instead of reporting it through bools",
+    "author": "pwojcikdev",
+    "body": "Reading an object from bytes reported failure through `bool &` constructor parameters and `bool` returns, which left a half-read object behind for any caller that missed the check. The deserializers now throw a dedicated exception, `nano::deserialization_error`, and only a few entry functions catch it.\n\n- `serialize` and `deserialize` stay a pair of members. `deserialize` returns nothing and throws, and so do the constructors that take a stream. Every function that can throw says so with `@throws`.\n- `nano::try_deserialize<T> (stream, args...)` returns a `std::optional` for callers that want to know whether a value reads. `nano::try_deserialize_block` returns null instead, since a block is abstract.\n- `nano::deserialize_message_payload` reads the message a header announces and throws, the way `nano::deserialize_block` does. `nano::try_deserialize_message_payload`, `nano::try_deserialize_message_header` and `nano::try_deserialize_message` return a `nano::deserialize_result<T>`, a `boost::system::result` with the value or the status it was refused with, in place of a tuple.\n- A message that does not parse ends the connection, so a peer can cause one throw per connection. The one failure that keeps the connection open, a vote message in a payload version this node does not read, is recognized from its version byte before parsing.\n- The block JSON readers throw `boost::property_tree::ptree_error`, the exception Boost itself throws for a missing field, and all five block types now refuse JSON that names another type. `nano::try_deserialize_block_json` returns null instead.\n- `value ()` of a failed `boost::system::result` over one of our enums throws through a single function in `enum_util.hpp`, which replaces the wallet's own.\n\nOne behavior changes: the work of a published block is no longer checked while its message is read. The block processor checks it before queueing the block, so such a block is dropped and counted there, as `insufficient_work` under `block_processor` instead of `tcp_server_message_error`. The peer that sent it keeps its connection, where it used to be disconnected.\n",
+    "draft": false,
+    "pull_request": 5390,
+    "label": "pwojcikdev:throwing-deserializers",
+    "created_at": "2026-12-22T16:02:43Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T17:41:04Z",
+    "run_id": null
+  },
+  {
     "hash": "135867b88ae4d1e3d5afc32b06435656b971732b",
     "type": "commit",
     "created_at": "2023-04-27T19:26:06Z",
@@ -5055,6 +5071,20 @@
     "docker_tag": "gr0v1ty/nano-node:14de7bbf74cb420265d281eadd92adaf2b15e7c3",
     "build_started_at": "2026-12-18T23:03:59Z",
     "run_id": "50411694279"
+  },
+  {
+    "hash": "14e36f4cd4100e428d4624187b99596e40fff48b",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Apply the enable_voting flag before building the node's components (#5387)\n\nThe constructor body turned voting on for --enable_voting after the\nvote replier had copied the setting from the config, so a node with\nthe flag alone voted but refused every confirmation request.\n\napply_flag_overrides now applies the flag with the other config\noverrides, so every component sees it. A peering-only node still does\nnot vote.",
+    "pull_request": "5387",
+    "created_at": "2026-12-22T14:46:39Z",
+    "landed_at": "2026-12-22T14:46:39Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T17:41:04Z",
+    "run_id": null
   },
   {
     "hash": "14e4d7ebf0e0b197de1b57556936b56d46b0ee6d",
@@ -10247,6 +10277,22 @@
     "run_id": "8172980679"
   },
   {
+    "hash": "2844050670ed231aec59717ae83847c9f692f919",
+    "type": "pull_request",
+    "title": "Report a connect's outcome once the attempt is over",
+    "author": "pwojcikdev",
+    "body": "Follow-up to #5287.\n\n`tcp_listener::connect` reported success as soon as the TCP connection was up and returned whether this node refused the connect itself. A caller learned nothing about the handshake, had to handle a refusal through both the return value and the callback, and a handshake that ended without a channel left only a stat and a debug line behind.\n\n### Connect outcome\n\n- `tcp_listener::connect` and `tcp_channels::start_tcp` return nothing. The optional callback runs once, when the attempt is over: at once when this node refuses the connect or the TCP connect fails, and after the handshake otherwise. An empty error code means the handshake made a channel, and that channel is registered by the time the callback runs.\n- A refusal by this node carries an `error_network` code, with new `max_attempts` and `max_attempts_per_ip` codes for the attempt limits. A refusal made before any socket is opened reaches the callback before `connect` returns, once the listener has let go of its lock. A refusal when the connected socket is admitted arrives once the attempt is over, like any other outcome.\n- The attempt reports a failed TCP connect and a refusal of the connected socket. For an admitted connection its `tcp_server` reports: it starts in `admit` with a copy of the callback. `serve` runs the connection in two phases, the handshake and then realtime messages, each through `settle`. Between them it reports how the handshake ended, its status, a socket error or an exception, and lets go of its copy, so a long-lived connection does not keep what the callback captured. A scope guard closes the socket however `serve` ends.\n- `network::merge_peer` still releases the reachout when its callback hears an `error_network` refusal, and returns true once the merge is initiated. The preconfigured peer reachout logs a peer it is already connected to at debug instead of as a failure.\n\n### Handshake reasons\n\n- New `nano::transport::handshake_status` names how a handshake went: still going, switched to realtime, or why it ended (unreadable message, another network, outdated version, unsupported handshake version, own node id, another genesis, a response to no query, bad signature, realtime disabled, refused by the channels, duplicate channel, occupied endpoint, incomplete). It replaces `tcp_server`'s private `abort`/`handshake`/`realtime` enum, and the server logs the reason with an aborted handshake.\n- `network::verify_handshake_response` becomes `check_handshake_response` and returns a `network::handshake_verdict`.\n- `tcp_channels::channel_result` becomes `nano::transport::admission_result`, which tells a live channel to the same node (`duplicate`) apart from an endpoint or node id still held by another or by a dead channel waiting for purge (`occupied`).\n- New `nano::error_handshake` codes, reached only through `to_error_code`, which the server calls where the callback fires.\n\n### Groundwork\n\n- `close_async` becomes `async_close` on the socket, the server and the channel, named like the socket's `async_connect`, `async_read` and `async_write`. It takes an optional callback that runs once the socket is closed.\n- `tcp_server`'s helpers are named for what they do: `serve`, `read_message`, `read_bytes`, `send_handshake_query` and `switch_to_realtime`.\n- `nano::async::settle` hands back what the coroutine returned as an `io_result`, where it reported only the error code.\n- Boost.Scope joins the build for the scope guard.\n\n### Tests\n\n- `tcp_listener.connect_callback_reports_*`: success with the channel already registered, a port nothing listens on, own node id, wrong network, duplicate channel, a peer hanging up mid-handshake, a connect after stop, and a connect refused once its socket has connected because another took the last outbound slot.\n- `tcp_listener.connect_callback_released_after_handshake`: what the callback captured is released once it has run, while the channel lives on.\n- `network.check_handshake_response` asserts each verdict, and `network.merge_peer_refused_locally` sees the refusal reach the callback before the merge returns.\n- `tcp_channels.create_duplicate_node_id` pins `duplicate` against `occupied`.\n- Mapper tables: `network.to_handshake_status`, `tcp_server.to_handshake_status`, `tcp_server.to_error_code`.\n- `socket.async_close`, and `async.settle_returned` checks a returned value.\n- `peer_blocklist.address_outbound` reads the refusal from the callback.\n\n### Next\n\nTwo follow-ups build on this one: deadlines for the connect and the handshake that report a timeout to the callback, and reachout handles with a doubling backoff for failed attempts.\n\n\n",
+    "draft": false,
+    "pull_request": 5364,
+    "label": "pwojcikdev:connect-outcome-reporting",
+    "created_at": "2026-12-13T17:57:37Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T17:41:04Z",
+    "run_id": null
+  },
+  {
     "hash": "284d32820e4e15e0fc6832632beaad4fe587c5db",
     "type": "commit",
     "created_at": "2024-01-31T16:55:55Z",
@@ -12882,6 +12928,20 @@
     "docker_tag": "gr0v1ty/nano-node:32bd188cdeacdd9872c3f93bd06394bd53c359c1",
     "build_started_at": "2023-10-31T19:49:16Z",
     "run_id": "6711726856"
+  },
+  {
+    "hash": "32bd77b3a119c7c0b318bd532a2f37340892b654",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Return wallet_result from wallet block actions (#5385)\n\n* Return a wallet_result from completing a wallet block\n\nwallet::action_complete returns a wallet_result in place of a bool\nthat was true on failure, with three reasons of its own: no work could\nbe generated for the block, the node did not accept it, or the node\ngave no outcome for it. The last one comes from a node that is\nstopping or too busy, which drops the block, or only its outcome once\nthe block is in the ledger, so it is not reported as a rejection. The\nblock actions that call it read the result the other way round and\nstill return no block for any of them. They pass it on once they\nreturn a result themselves.\n\n* Return a wallet_result from changing an account's representative\n\nwallet::change_action returns the block it made or the reason it made\nnone, in place of a block that was null for every failure. The reasons\nare a destroyed or locked wallet, an account the wallet does not hold\nor only watches, an account without a block to build on, which is the\nnew account_not_opened, and what completing the block reports.\n\nchange_async hands that result to its callback. A change that is\ndropped from the queue, because the wallets stop or the wallet was\ndestroyed, completes with the new action_cancelled where the callback\ngot no block.\n\naccount_representative_set answers with the reason instead of \"Error\ngenerating block\". It keeps its checks of the lock and the account at\nthe time of the request, now with or without work in the request: left\nto the queued action alone, a request would run once the wallet is\nunlocked or holds the account. An account that has no block yet gets\n\"Account not found\" either way.\n\n* Return a wallet_result from receiving a send\n\nwallet::receive_action returns the block it made or the reason it made\nnone, in place of a block that was null for every failure. The reasons\nare a destroyed wallet, an amount below the wallet's receive minimum,\na locked wallet, an account the wallet does not hold or only watches,\na block the ledger does not have, a block with nothing for the account\nto receive, and what completing the block reports. The wallet's own\nconditions are checked ahead of the ledger's, as in change_action.\n\nreceive_async hands that result to its callback, and a receive dropped\nfrom the queue completes with action_cancelled.\n\nThe receive handler answers with the reason instead of \"Error\ngenerating block\". Its checks of the lock, the account and the block\nat the time of the request stay as they are: left to the queued action\nalone, a request would run once the wallet is unlocked, holds the\naccount or the ledger has the block.\n\n* Return a wallet_result from sending\n\nwallet::send_action returns the block it made or the reason it made\nnone, in place of a block that was null for every failure. The reasons\nare a destroyed or locked wallet, an account the wallet does not hold\nor only watches, an account that has no block yet, a balance below the\namount, which is the new insufficient_balance, and what completing the\nblock reports. It no longer takes a send id: a send made earlier under\nan id has a hash but not always a block to return.\n\nThat send goes through send_async, which takes the id and hands its\ncallback the hash and the block, or the reason. send_async_with_result\nwas the same call with an error code next to them and is folded into\nit. A send dropped from the queue completes with action_cancelled in\nplace of std::errc::operation_canceled, and an id the wallet store\ndoes not take is reported as the new send_id_rejected. The key and the\naccount's place in the ledger are checked ahead of the id, so what a\nlocked wallet, an account the wallet lacks and an account without\nblocks get does not depend on the id. The balance is checked after it:\na send made earlier stands whatever the account holds now.\n\nThe send handler answers with the reason. It guessed between\n\"Insufficient balance\" and \"Error generating block\" from a balance it\nhad read. Its checks of the lock and the account at the time of the\nrequest stay as they are: left to the queued action alone, a request\nwould run once the wallet is unlocked, holds the account or the\naccount is opened.\n\n* Return a wallet_result from the synchronous block actions\n\nchange_sync and receive_sync returned true when no block was made and\nsend_sync returned a zero hash, so a caller could not tell a watch-only\naccount from failed work generation. Each now returns what its action\nreturned: the block, or the reason there is none, which is\naction_cancelled when the action never ran.\n\nsend_sync returns the block as send_action does: it takes no id, so\nits send always comes with one.\n\n* Pass the wallet's block action parameters in one struct per action\n\nThe block actions and their queued forms took the account, the\ncounterparty or the send, the amount and the work as positional\narguments, spelled out again in every signature and capture list. Each\nof them now takes a send_params, receive_params or change_params, which\ncallers fill in with designated initializers. Whether to generate work\nfor the account's next block stays a separate argument, as does the\nsend id that send_async takes, since neither describes the block.\n\nThe queued forms name their callback parameter callback: an action is\nthe queued job itself.\n\n* Rename the wallet's waiting block actions to send, receive and change\n\nsend_sync, receive_sync and change_sync queue their action and wait for\nits outcome. Their names read almost like the send_async, receive_async\nand change_async next to them, which queue the same action and return at\nonce, so the waiting forms take the plain names.\n\n* Check the wallet's lock and accounts when a block action is requested\n\nThe send, receive and account_representative_set handlers checked\nwhether the wallet is locked and holds the account before queueing the\naction, outside the wallet, which checked the same again only when the\naction ran. send_async, receive_async and change_async now make that\ncheck themselves when they are called, through the same lookup the\naction makes when it runs: an account the wallet cannot sign for,\nbecause the wallet is destroyed or locked, or does not hold the account\nor only watches it, is refused through the callback before the call\nreturns, and nothing is queued for it. The handlers keep their checks\nof the ledger and of the work a request brings.\n\nA request for a wallet that is already destroyed is therefore refused\nas wallet_not_found, as any other operation on such a wallet is, where\nthe queue used to cancel it.\n\n* Refuse to remove an account from a locked wallet in the wallet\n\nThe account_remove handler checked the lock before calling\nremove_account, so a wallet locked between the two still lost the\naccount, and the command line removed accounts from a password\nprotected wallet without the password. remove_account now refuses a\nlocked wallet inside its write transaction, ahead of looking up the\naccount, and the handler reports what it returns. --wallet_remove\ntakes --password, as the other wallet commands of the command line do.\n\nNo RPC handler checks the wallet's lock or accounts any more, so the\nlast of the two helpers that did is removed.\n\n* Rename the wallet's action_complete to submit_block\n\nThe name read like a question whether an action is complete. The\nfunction gives a block the wallet made valid work and submits it to the\nnode, so it is named for that.\n\n* Name the wallet transaction in the block actions wallet_txn\n\nThe block actions read the wallet and the ledger side by side, with the\nledger's transaction named ledger_txn and the wallet's only transaction.\n\n* Share the steps the wallet's block actions repeat\n\nEach action looked up the work cached for the account in the same way\nwhen it was given none, which work_or_cached now does for the three of\nthem. submit_block returns the block it submitted, so the receive and\nthe representative change return its result instead of unpacking it.\n\n* Queue the wallet's block actions through one function\n\nsend_async, receive_async and change_async each checked that the wallet\ncan sign for the account, reported the refusal, and reported the\ncancellation of an action that never ran. queue_action does that for the\nthree of them. They take their callback by value and move it along.\n\n* Keep the wallet's direct block actions out of its public API\n\nchange_action, receive_action, send_action and submit_block work in the\ncaller's thread, past the queue that makes a wallet's blocks one at a\ntime. Outside the wallet only tests call them, so they move to a section\nof internals exposed for tests, and the queued forms say what they do\nwithout naming them.\n\n* Rename the wallets' queue_wallet_action to queue_action\n\nIt queues the same actions as the wallet's own queue_action, which calls\nit, and the two now go by one name.\n\n* Choose when an account's next work is generated with an enum\n\nThe wallet's block actions took a bool generate_work, which is not about\nthe block they make: it decides whether the wallet generates work ahead\nof the account's next block. They take next_work::precache or\nnext_work::on_demand instead, which says so at the call.\n\n* Take next_work when inserting an account into a wallet\n\ninsert_adhoc and deterministic_insert took the same bool as the block\nactions did, for the same choice about the account's next block.\n\n* Run one function per block action from the wallet's queue\n\nThe queue ran change_action and receive_action, but send_action_impl for\nsends, because a send repeated under its id can come back as a hash\nwithout a block. send_action was left as a wrapper that only tests\ncalled. The wrapper goes and send_action_impl takes its name.\n\nTests make their blocks through send, receive and change, which take the\nnext_work that some of them pass. Tests of the actions themselves, and\nthose whose wallets have no running worker, still call them directly.\n\n* Rename deterministic_insert to insert_deterministic\n\nIt inserts an account the way insert_adhoc and insert_watch do and now\nreads like them, in the wallet and in its store. The functions that work\non the wallet's seed keep their deterministic prefix.\n\n* Leave cemented sends below the receive minimum out of the action queue\n\nreceive_cemented_send queued a receive for every cemented send to a\nwallet's account, and the action refused the ones below the receive\nminimum. Queueing now looks up the account's key first, which is not\nworth doing for those, so they are skipped as the receivable search\nskips them.",
+    "pull_request": "5385",
+    "created_at": "2026-12-22T14:47:32Z",
+    "landed_at": "2026-12-22T14:47:32Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T17:41:04Z",
+    "run_id": null
   },
   {
     "hash": "32c9108ec271e2c8e9067a287e56bfce6c6fa464",
@@ -15580,6 +15640,22 @@
     "run_id": "8498069815"
   },
   {
+    "hash": "3d9a499b5c2684ef0f75568d94b2d335fb9cdafb",
+    "type": "pull_request",
+    "title": "Return why a wallet could not be created or imported",
+    "author": "pwojcikdev",
+    "body": "Continues #5385. `wallets::create` and `wallets::create_from_json` return the wallet or the reason there is none, and an import into a wallet reports its reason too. RPC, the command line and the Qt wallet show it.\n\nBoth functions returned null for every failure, so each caller made up a reason. The RPC `wallet_create` always blamed the limit on tables, the Qt wallet and a first start always said \"Failed to create wallet\", and the command line had texts of its own.\n\n### How the reason gets there\n\n- The `wallet_store` constructors stay constructors. An export that cannot be read as a wallet, and a table that LMDB has no room for, make them throw a `std::system_error` that holds the `nano::error_wallet` reason. That is still a `std::runtime_error`, so loading and reloading the wallets treat it as before: a wallet that cannot be opened is logged and left out.\n- Any other LMDB failure stays a plain `std::runtime_error`. The text of a `std::system_error` ends with that of its reason, and the log would say \"Failed to create wallet\" about a wallet that is there but did not load.\n- `wallets::create` and `wallets::create_from_json` share one body, which turns what the constructor threw into a result through the new `to_error_wallet`. `wallet::import` opens the export as a wallet of its own and uses it too.\n\n| Reason | When |\n| --- | --- |\n| `wallet_lmdb_max_dbs` | LMDB's table list is full |\n| `wallet_import_failed` | The export cannot be read as a wallet, or an import into a wallet failed for a reason without a value of its own |\n| `wallet_create_failed` | A wallet could not be created for any other reason |\n\n### What changes for callers\n\n- `wallet_create` over RPC names the limit only when the table list is full. Any other failure answers \"Failed to create wallet\".\n- The text for a full table list was \"Failed to create wallet. Increase lmdb_max_dbs in node config\", and the node has no setting of that name. It is now \"No room for another wallet. Increase node.lmdb.max_databases in node config\".\n- `--wallet_create` and `--wallet_import` print the reason instead of \"Wallet creation error\" and \"Unable to import wallet\". They exit with 1 as before.\n- The import screen of the Qt wallet shows the reason on its button. The password turns red only when it does not unlock the export, where it turned red for any failure.\n- An import into a wallet takes one more table for as long as it runs. In a full store it blamed the export for that, and now names the limit.\n\n### Tests\n\nA failed result compares unequal to null, so a test that went on comparing the wallet with null would have passed on a failure. The tests now take the wallet out with `value ()`, which throws the reason, or assert the result itself.\n\n`hooked_wallets_backend` gets a hook that runs before a wallet's table is opened, for failures that LMDB does not produce on its own. A running node cannot be given that backend, so `rpc.wallet_create_refused` has LMDB itself refuse the table: it gives the main table integer keys, next to which LMDB opens no new table.\n\nNew tests: `wallet_store.unreadable_json`, `wallets_backend.wallet_open_or_create_table_limit`, `wallets_backend.wallet_open_or_create_refused`, `wallet_result.to_error_wallet`, `wallets.load_table_limit`, `wallets.create_table_limit`, `wallets.create_failed`, `configured_wallet.create_failed`, `wallet.import_table_limit`, `wallet.import_failed`, `cli.wallet_import_forced`, `cli.wallet_import_reasons`, `cli.wallet_table_limit`, `rpc.wallet_create_refused`, `qt_wallet.create_wallet_table_limit` and `qt_wallet.import_failed`. The systest `cli_wallet_import.sh` also covers a wrong password and a forced import.\n",
+    "draft": false,
+    "pull_request": 5391,
+    "label": "pwojcikdev:wallet-result-creation",
+    "created_at": "2026-12-22T16:07:41Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T17:41:04Z",
+    "run_id": null
+  },
+  {
     "hash": "3da2dbdce4c7395eb2fb6aa1aa98b17b705c32cb",
     "type": "commit",
     "author": "pwojcikdev",
@@ -16146,6 +16222,22 @@
     "build_started_at": "2024-04-30T13:49:17Z",
     "run_id": "8896623898",
     "landed_at": "2024-04-30T13:47:04Z"
+  },
+  {
+    "hash": "402859e17400efdb8f2caececb38815d17e6cb43",
+    "type": "pull_request",
+    "title": "Give fork, gap and duplicate blocks their own wallet errors",
+    "author": "pwojcikdev",
+    "body": "Follow-up to #5385. `wallet::submit_block` reported every block status other than `progress` as `block_rejected`, so `send`, `receive` and `account_representative_set` answered \"Block was rejected by the node\" for blocks that are in the ledger already or can still get there. A fork can still win an election, a block with a gap is normally kept and processed once the missing block arrives, and an old block is in the ledger already.\n\nThese statuses now have reasons of their own:\n\n| Block status | Reason | RPC error |\n|---|---|---|\n| `fork` | `block_fork` | Block is a fork |\n| `gap_previous` | `block_gap_previous` | Previous block is missing |\n| `gap_source` | `block_gap_source` | Source block is missing |\n| `old` | `block_old` | Block is already in the ledger |\n\n`block_rejected` is left for blocks the node found invalid. `to_error_wallet` maps a block status to its reason.\n\n`wallet.submit_block` now expects the new reasons. `wallet.submit_block_gap` checks that blocks with a missing previous or source block land once it arrives, and `wallet.to_error_wallet` pins the mapping.\n",
+    "draft": false,
+    "pull_request": 5389,
+    "label": "pwojcikdev:wallet-block-status-errors",
+    "created_at": "2026-12-22T16:00:36Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T17:41:04Z",
+    "run_id": null
   },
   {
     "hash": "402c0e7ca2a69441a2528fcb95f3e095d43364ff",
@@ -20525,6 +20617,20 @@
     "built_at": "2023-09-08T12:29:55Z",
     "build_status": "pass",
     "docker_tag": "gr0v1ty/nano-node:50648b27ee71c4b924c27c368e070d14d8034f99"
+  },
+  {
+    "hash": "506e5bd39def361c2d0b9c59c79fb14079b129bf",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Report no websocket port while the listener is not listening (#5378)\n\nlistening_port () read the port from the acceptor. That throws while\nthe acceptor is closed, before the listener runs and after it stops,\nand gives port 0 after a failed bind, where the acceptor is open but\nnot bound.\n\nThe listener now keeps the port it listens on, set once listening\nsucceeds and cleared when it stops, and listening_port () returns it\nas an optional that is empty while the listener is not listening.",
+    "pull_request": "5378",
+    "created_at": "2026-12-22T14:54:00Z",
+    "landed_at": "2026-12-22T14:54:00Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T17:41:04Z",
+    "run_id": null
   },
   {
     "hash": "509119e9411d7c355954993b00e53b212c8a6b81",
@@ -27045,6 +27151,20 @@
     "landed_at": "2023-11-07T18:23:56Z"
   },
   {
+    "hash": "69027a484b54b925bc9bec10d7ff5f8e6081f23d",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Collect what an election decides and act on it in one place (#5386)\n\n* Keep an election's vote and request counts in its pacing\n\nconfirmation_request_count, vote_broadcast_count and is_quorum were\natomics although every write to them happens under the election mutex.\nThe pacing already counted the requests for its backoff and the votes\nit paced, so the election drops both of its own counts and its status\nreads them through request_count () and vote_count (). is_quorum\nbecomes a plain private member.\n\nThe count of the pacing missed the final vote cast at first quorum.\nearly_vote_sent () counts it and leaves the next paced vote where it\nwas. That one repeats the final vote if the vote generator dropped it,\nwhich it does while a winner just forced is not in the ledger yet.\n\nThe tests, the confirmation_active RPC and the slow test that read the\ncounters off the election read them from get_status () instead. The\npacing also drops its count of directed broadcasts, which nothing read.\n\n* Drop the election's confirmation and vote callbacks\n\nNothing but a no-op in one test was ever passed as confirmation_action,\nso the parameter and the worker post that ran it go away.\n\nvote_action was a hook for three vote router tests, which acted from it\nwhile the router was busy with a vote. They act from the insert_action\nof the vote cache instead, as one of them already did. It runs after\nthe router looked for elections and before the vote is cached.\n\n* Drop the stat of a repeated confirmation\n\nA sealed election takes no more votes or blocks, so only\nforce_confirm (), which nothing but tests calls, could try to confirm\none again. confirm_once_failed counted that case alone.\n\n* Move an election between states through one transition\n\nstate_change dates from when the state was an atomic. It took the state\nthe caller expected next to the one it wanted and returned false when\nthe election moved. Every caller holds the mutex now, and the check of\nvalid moves already refuses what the comparison did. confirm_once ()\nwrote the state by hand.\n\ntransition () takes the wanted state alone, moves if the current state\nallows it and returns whether it did. valid_change becomes\ncan_transition () and answers for the current state alone. Every state\nwrite goes through transition (), so the request to tick a confirmed\nelection is posted before the mutex is released instead of right after\nit.\n\n* Look up a fork's cached votes before a full ballot weighs it\n\npublish () offered a block with no cached tally, and when a full ballot\nrejected it, looked the tally up without the mutex and offered the\nblock again.\n\nIt now asks first whether the ballot would weigh the block, which it\ndoes only when it is full and does not hold it yet, and offers the\nblock once. A fork at a full ballot is weighed once instead of twice.\nIts cached votes are looked up even when the votes recorded in the\nelection would have been enough to let it in.\n\n* Read the clock once per election call and pass the time down\n\nEach public method of nano::election reads the steady clock once, with\nthe mutex held, and hands that time to the helpers that stamp or\ncompare times: state changes, the confirmation record, the ballot, the\npacing and the durations in log lines. publish () reads it again when\nit retakes the mutex, and tick () keeps taking its time from the\nelection loop. Only the wall-clock time of a confirmation is still read\nwhere it is recorded.\n\n* Collect what an election decides and act on it in one place\n\nvote (), publish (), tick () and the state transitions made their node\ncalls, statistics and log lines in between their decisions. The\ndecisions now sit in helpers that only change the election and fill a\nnano::election_effects with what it asks for: routes to connect and\nrelease, a block to let through the network filter again, a new winner\nto force, a vote to cast, a confirmation to record. perform () counts,\nlogs and carries the effects out before the election mutex is released,\nso the effects of two events never run in the wrong order.\n\nEvery vote an election casts is counted and traced where it is cast.\nelection/broadcast_vote and broadcast_vote_final now include the final\nvote cast at first quorum, which only the election's status counted.\nThe trace names the hash voted for, since the block processor may be\nworking on the block itself by then. Processing the winner again is\npart of recording a confirmation, so the force_confirm () of the tests\ndoes it as well.\n\nA few things move within the hold of the mutex. The effects of an event\nrun after the whole event was applied instead of partway through it. A\nfork that replaces another is routed before the evicted block's route\nis released. An event that changes the state more than once asks to be\nticked once instead of once per change. The log line for a winner\nchange is written with the rest, so it reports the state the event\nended in. A confirmation is recorded and traced before its winner is\nhanded to the block processor.\n\nconfirm_once () no longer releases the mutex itself, so the lock stops\nbeing passed around.",
+    "pull_request": "5386",
+    "created_at": "2026-12-22T15:43:55Z",
+    "landed_at": "2026-12-22T15:43:55Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T17:41:04Z",
+    "run_id": null
+  },
+  {
     "hash": "6911c68be103233c3b51862cb9743a09a8861007",
     "type": "pull_request",
     "title": "Enable debug logging for core tests",
@@ -32031,6 +32151,22 @@
     "run_id": "46141222154"
   },
   {
+    "hash": "7cd053db74c8e50a093ede94698c7a138f3af70a",
+    "type": "pull_request",
+    "title": "Queue tasks posted to a thread pool before it starts",
+    "author": "pwojcikdev",
+    "body": "`nano::thread_pool` created asio's thread pool in `start ()`, so a task posted earlier had no queue to wait in and failed a release assert. HTTP callbacks get there on the inactive node behind `--debug_rpc`: their observer is registered when the node is built and posts to a pool that such a node never starts, so `block_confirm` on a cemented block failed when a callback address was configured.\n\n- The queue now exists from construction, and `start ()` only adds the threads that run it. Tasks and delayed tasks posted earlier wait and run once the pool starts. A delay counts from the call.\n- `stop ()` waits for the running tasks and destroys the ones that never ran, whether or not the pool had started. Tasks posted afterwards are dropped, as before.\n- Tasks that never ran are destroyed without holding the pool's mutex, so a task whose captures post again while being destroyed does not block the stop.\n- `running ()` tells whether the pool runs the tasks posted to it. It turns false as soon as `stop ()` is called, while `alive ()` stays true until the threads have been joined.\n- Auto start is removed. `node::start ()` starts the node's pools ahead of everything else and `wallets::start ()` starts the wallets' pool, so a node that is only built runs no pool threads. `--debug_rpc` starts the worker pool itself, because its node never starts and many RPC commands run there.\n- The Windows workaround in `stop ()` is removed. It covered a hang in asio's `thread_pool` destructor (chriskohlhoff/asio#431) that is fixed since Boost 1.73, and the repository uses Boost 1.87.\n- The member definitions move out of the class body into `thread_pool.cpp`, with the `post` and `post_delayed` templates below the class.\n\nNew tests cover posting before and during the start, stopping or destroying a pool that never started, stopping with a task still queued, and an HTTP callback for a confirmation that arrives before the node starts. `wallets.destroyed_wallet_running_precache` now starts the wallets before it waits for the precache, which their pool only runs after the start.\n",
+    "draft": false,
+    "pull_request": 5380,
+    "label": "pwojcikdev:thread-pool-drop-when-not-running",
+    "created_at": "2026-12-18T18:07:16Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T17:41:04Z",
+    "run_id": null
+  },
+  {
     "hash": "7cd86ccf62d67842d083cd0b8932362d9e4868da",
     "type": "commit",
     "title": "Eliminate recursive opening of transactions in unit tests.\n\nRecursive transactions are unnecessary and will deadlock when memory protection is needed/added to ledger transactions.",
@@ -33270,6 +33406,22 @@
     "built_at": "2023-02-22T23:39:11Z",
     "build_status": "pass",
     "docker_tag": "gr0v1ty/nano-node:80cfe5cd18a70565d914ae565b0893dd9299443b"
+  },
+  {
+    "hash": "80f018be59edc93d4619d2df412fdaa73dcb0a8c",
+    "type": "pull_request",
+    "title": "Keep the receive minimum in the wallets",
+    "author": "pwojcikdev",
+    "body": "The `receive_minimum_set` RPC assigned `node.config.receive_minimum` while the wallets read that field from their own threads, with no lock between them. A check made at that moment could compare a send with a mix of the old and the new amount, and leave out a send that either of them lets through, until the next receivable search picks it up.\n\nThe wallets now take the minimum from the config when they are created and keep the live value behind a lock, read with `get_receive_minimum ()` and changed with `set_receive_minimum ()`. All three places that compare a send with the minimum use it: the check of a send that was just cemented, the receivable search, and the receive action. The two RPCs go through the wallets as well. Their requests and responses are the same as before, and a minimum set over RPC still lasts until the node restarts.\n\n`node.config.receive_minimum` keeps the value the node was started with, so code that needs the current minimum asks the wallets.\n\nTests:\n- `wallets.set_receive_minimum` (new): a minimum set at run time applies in all three places.\n- `wallets.set_receive_minimum_concurrent` (new): the minimum is set while a send is checked against it, and the send's receive is queued every time.\n- `rpc.receive_minimum_set` also checks that `receive_minimum` reports the new amount and that the config is left alone.\n",
+    "draft": false,
+    "pull_request": 5388,
+    "label": "pwojcikdev:receive-minimum-in-wallets",
+    "created_at": "2026-12-22T15:15:59Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T17:41:04Z",
+    "run_id": null
   },
   {
     "hash": "80f037953383fecffd063cf1fa085b9734961c45",
