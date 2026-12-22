@@ -5335,6 +5335,20 @@
     "landed_at": "2026-10-15T12:58:57Z"
   },
   {
+    "hash": "15cf943d6b8577bde6866c6c92cd215b0b56f74c",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Count rollbacks and process outcomes in the ledger (#5384)\n\n* Count every rollback once in the ledger\n\nThe ledger rollback stats counted only the block processor's forced\nfork replacements, while the bounded backlog counted its rollbacks\nunder its own stats alone. ledger::rollback now counts every rollback\na caller asks for as ledger rollback or rollback_failed, once per\noutermost call, since the dependents of a send are rolled back through\nnested calls. The block processor counts a forced replacement as\nforced_rollback or forced_rollback_failed under its own type, so fork\nresolution keeps a counter of its own.\n\n* Count every process outcome in the ledger\n\nThe ledger stats for the process outcomes gap_previous, gap_source,\nold and fork were counted by the block processor, while the ledger\ncounted its other operations itself. ledger::process now counts every\noutcome under the ledger type and its own detail, so progress and\nevery refusal are counted too, for every caller, node::process and the\nCLI included. The block processor no longer counts process outcomes\nunder the ledger type.",
+    "pull_request": "5384",
+    "created_at": "2026-12-21T23:31:29Z",
+    "landed_at": "2026-12-21T23:31:29Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T03:32:22Z",
+    "run_id": null
+  },
+  {
     "hash": "15e57ffd70ffde66279ea48542821f900f3210ef",
     "type": "commit",
     "author": "pwojcikdev",
@@ -16517,6 +16531,22 @@
     "landed_at": "2026-10-21T20:10:45Z"
   },
   {
+    "hash": "4188842fd64e79a77d8100072d1be90fac39d6aa",
+    "type": "pull_request",
+    "title": "Return wallet_result from wallet block actions",
+    "author": "pwojcikdev",
+    "body": "Continues #5358. The wallet's block actions return the block they made or the reason they made none. RPC answers with that reason instead of \"Error generating block\".\n\n### API\n\n- `send`, `receive` and `change` queue an action and wait for its block. `send_async`, `receive_async` and `change_async` queue it and call back with the result. The waiting forms were `send_sync`, `receive_sync` and `change_sync`, which returned a zero hash, or a bool that was true on failure. `send_async_with_result` is folded into `send_async`.\n- Each action takes its parameters in one struct, `send_params`, `receive_params` or `change_params`, filled in with designated initializers.\n- `bool generate_work` is now `next_work::precache` or `next_work::on_demand`. It never was about the block being made: it decides whether work is generated ahead for the account's next one. The functions that insert accounts take it too.\n- `send_action`, `receive_action` and `change_action` are what the queue runs. Outside the wallet only tests call them, so they are no longer part of its public API. `send_action_impl` is gone.\n- `send_async` calls back with the hash next to the block. A send repeated under its id can have been pruned since, and then only the hash is left.\n- Renamed: `action_complete` to `submit_block`, `queue_wallet_action` to `queue_action`, and `deterministic_insert` to `insert_deterministic`, next to `insert_adhoc` and `insert_watch`.\n\n### Checks move from the RPC handlers into the wallet\n\n- `send_async`, `receive_async` and `change_async` refuse an account the wallet cannot sign for when they are called: a locked wallet, or an account it does not hold or only watches. The action checks the same again when it runs, because the wallet can change while the action is queued. The `send`, `receive` and `account_representative_set` handlers made the first check themselves.\n- `remove_account` checks the lock inside its write transaction. The `account_remove` handler checked it before the call, and the command line did not check it.\n\nThe handlers keep their checks of the ledger and of the work a request brings.\n\n### New reasons\n\n`account_not_opened` (\"Account not found\"), `action_cancelled`, `amount_below_minimum`, `block_not_found` (\"Block not found\"), `block_not_receivable` (\"Unreceivable\"), `block_outcome_unknown`, `block_rejected`, `insufficient_balance` (\"Insufficient balance\"), `send_id_rejected` and `work_generation_failed` (\"Work generation cancellation or failure\"). Where a handler already had a text for a condition, the reason keeps it.\n\n`block_outcome_unknown` is not a rejection. A node that is stopping or too busy can drop a block, or only its outcome once the block is in the ledger.\n\n### What changes for callers\n\n- `send`, `receive` and `account_representative_set` name the reason for every failure. `send` no longer picks between \"Insufficient balance\" and \"Error generating block\" from a balance it read before the wallet ran.\n- `account_representative_set` checked the lock and the account up front only when the request brought work. It is now refused up front in both cases.\n- A request that fails a ledger check and a wallet check gets the ledger's reason. A `receive` of a block that is not receivable answers \"Unreceivable\" on a locked wallet too, where it answered \"Wallet is locked\".\n- An automatic receive is refused while the wallet is locked instead of being queued. The search that runs on unlock picks it up.\n- A cemented send below the receive minimum is skipped, as the receivable search skips it. It used to be queued and refused there.\n- A request on a wallet that was already destroyed reports `wallet_not_found`, as its other operations do, instead of a cancellation.\n- `--wallet_remove` takes `--password` and needs it for a wallet that has one, like the other wallet commands.\n\n### Tests\n\nTests make their blocks through `send`, `receive` and `change`, the path production uses. Tests of the actions themselves still call them directly, as do those whose wallets have no running queue.\n\nNew tests: `wallet.submit_block`, `wallet.change_action_reasons`, `wallet.receive_action_reasons`, `wallet.send_action_reasons`, `wallet.send_async_id_retry`, `wallet.sync_actions_return_block`, `wallet.remove_account_locked`, `wallets.actions_refused_when_requested`, `wallets.cancel_sync_actions_after_stop`, `rpc.account_representative_set_refused`, `rpc.receive_refused`, `rpc.receive_work`, `rpc.send_refused`, `rpc.block_actions_refused_when_requested` and `rpc.next_work_requested`. The systest `cli_wallet_remove.sh` covers a wallet with a password. `wallets.cancel_actions_queued_after_delete` is now `wallets.actions_refused_after_delete`.\n\nCreating a wallet still returns null for every failure and follows separately.\n",
+    "draft": false,
+    "pull_request": 5385,
+    "label": "pwojcikdev:wallet-result-block-actions",
+    "created_at": "2026-12-22T00:31:15Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T03:32:22Z",
+    "run_id": null
+  },
+  {
     "hash": "4189bdfe2df214be9c4050b7528e13a86a105b19",
     "type": "commit",
     "author": "pwojcikdev",
@@ -21473,6 +21503,20 @@
     "docker_tag": "gr0v1ty/nano-node:548405b83099c97734c342e938b1db254fcfabb2",
     "build_started_at": "2024-04-20T07:19:19Z",
     "run_id": "8763451372"
+  },
+  {
+    "hash": "548d74c6dafeebf43c8eada0584feba8f97c3797",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Give HTTP callbacks a timeout and a limit in flight (#5381)\n\n* Rename the HTTP callback files after their class\n\nnano::http_callbacks lived in rpc_callbacks.cpp and rpc_callbacks.hpp\nand sent each request through do_rpc_callback. The files are now\nhttp_callbacks.cpp and http_callbacks.hpp and the step is\ndo_http_callback, with its parameters named in the declaration and\nwithout _a suffixes.\n\n* Move the HTTP callback settings into a config class\n\nThe callback address, port and target were flat members of\nnode_config, read and written inline in node_config's TOML handling.\nThey now live in nano::http_callbacks_config, held as\nnode_config::http_callbacks and handed to nano::http_callbacks like\nthe other component configs. The TOML section stays\n[node.httpcallback] with the same keys.\n\n* Give HTTP callbacks a timeout and a limit in flight\n\nA callback request had no deadline at any step and nothing limited\nhow many were in flight. A callback target that accepts the\nconnection but never answers kept one socket and its handlers per\nconfirmed block until the node stopped, and an address that does not\nanswer connection attempts held each connect until the operating\nsystem gave up.\n\nEach connection attempt now runs on a Beast tcp_stream whose timeout,\n[node.httpcallback] timeout (10 seconds by default, 0 disables it),\ncovers the connect, the request and the response. When it passes the\nsocket is closed and the failed step counts a timeout under\nhttp_callbacks_ec; to_stat_detail now maps Beast's own timeout error,\nwhich it used to count as other. Each callback runs on one strand, so\na stream's timeout handler never runs alongside its operations on the\nnode's io threads.\n\n[node.httpcallback] max_in_flight (10000 by default) limits the\ncallbacks under way at once. A callback holds its place from the\nconfirmation to the end of its last connection attempt; a\nconfirmation past the limit sends no callback and counts overfill.\n\nCallback failures are logged at most once every 15 seconds per kind,\nwhile the stats still count each one.\n\n* Map error codes to stat details by their category\n\nto_stat_detail switched on an error code's raw value as if every code\nwere an errno value. A code of another category whose number matched\none of the cases was counted as that case, and on Windows, where asio\nreports socket errors as WSA codes, timeouts, resets and unreachable\nhosts all counted as other.\n\nThe mapper now looks at the category first and hands the code to a\nmapper of that category's own errors: Beast's errors, such as its\nstream timeout, to one over boost::beast::error, and system and\ngeneric codes, through their default error condition, which holds the\nportable errno value on every platform, to one over generic\nconditions. Every other category counts as other. EOPNOTSUPP now\ncounts as not_supported like ENOTSUP, which it equals only on Linux,\nso asio's operation_not_supported counts the same everywhere.",
+    "pull_request": "5381",
+    "created_at": "2026-12-21T23:46:14Z",
+    "landed_at": "2026-12-21T23:46:14Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T03:32:22Z",
+    "run_id": null
   },
   {
     "hash": "5495aba7ef812a86abda8e2228907a7dc1478a4e",
@@ -29929,6 +29973,22 @@
     "landed_at": "2024-12-30T15:19:29Z"
   },
   {
+    "hash": "74f56949c400ea882b1bb775ad466956c60c2793",
+    "type": "pull_request",
+    "title": "Report a connect's outcome once the attempt is over",
+    "author": "pwojcikdev",
+    "body": "Follow-up to #5287.\n\n`tcp_listener::connect` reported success as soon as the TCP connection was up and returned whether this node refused the connect itself. A caller learned nothing about the handshake, had to handle a refusal through both the return value and the callback, and a handshake that ended without a channel left only a stat and a debug line behind.\n\n### Connect outcome\n\n- `tcp_listener::connect` and `tcp_channels::start_tcp` return nothing. The optional callback runs once, when the attempt is over: at once when this node refuses the connect or the TCP connect fails, and after the handshake otherwise. An empty error code means the handshake made a channel, and that channel is registered by the time the callback runs.\n- A refusal by this node carries an `error_network` code, with new `max_attempts` and `max_attempts_per_ip` codes for the attempt limits. A refusal made before any socket is opened reaches the callback before `connect` returns, once the listener has let go of its lock. A refusal when the connected socket is admitted arrives once the attempt is over, like any other outcome.\n- The attempt reports a failed TCP connect and a refusal of the connected socket. For an admitted connection its `tcp_server` reports: it starts in `admit` with a copy of the callback. `serve` runs the connection in two phases, the handshake and then realtime messages, each through `settle`. Between them it reports how the handshake ended, its status, a socket error or an exception, and lets go of its copy, so a long-lived connection does not keep what the callback captured. A scope guard closes the socket however `serve` ends.\n- `network::merge_peer` still releases the reachout when its callback hears an `error_network` refusal, and returns true once the merge is initiated. The preconfigured peer reachout logs a peer it is already connected to at debug instead of as a failure.\n\n### Handshake reasons\n\n- New `nano::transport::handshake_status` names how a handshake went: still going, switched to realtime, or why it ended (unreadable message, another network, outdated version, unsupported handshake version, own node id, another genesis, a response to no query, bad signature, realtime disabled, refused by the channels, duplicate channel, occupied endpoint, incomplete). It replaces `tcp_server`'s private `abort`/`handshake`/`realtime` enum, and the server logs the reason with an aborted handshake.\n- `network::verify_handshake_response` becomes `check_handshake_response` and returns a `network::handshake_verdict`.\n- `tcp_channels::channel_result` becomes `nano::transport::admission_result`, which tells a live channel to the same node (`duplicate`) apart from an endpoint or node id still held by another or by a dead channel waiting for purge (`occupied`).\n- New `nano::error_handshake` codes, reached only through `to_error_code`, which the server calls where the callback fires.\n\n### Groundwork\n\n- `close_async` becomes `async_close` on the socket, the server and the channel, named like the socket's `async_connect`, `async_read` and `async_write`. It takes an optional callback that runs once the socket is closed.\n- `tcp_server`'s helpers are named for what they do: `serve`, `read_message`, `read_bytes`, `send_handshake_query` and `switch_to_realtime`.\n- `nano::async::settle` hands back what the coroutine returned as an `io_result`, where it reported only the error code.\n- Boost.Scope joins the build for the scope guard.\n\n### Tests\n\n- `tcp_listener.connect_callback_reports_*`: success with the channel already registered, a port nothing listens on, own node id, wrong network, duplicate channel, a peer hanging up mid-handshake, a connect after stop, and a connect refused once its socket has connected because another took the last outbound slot.\n- `tcp_listener.connect_callback_released_after_handshake`: what the callback captured is released once it has run, while the channel lives on.\n- `network.check_handshake_response` asserts each verdict, and `network.merge_peer_refused_locally` sees the refusal reach the callback before the merge returns.\n- `tcp_channels.create_duplicate_node_id` pins `duplicate` against `occupied`.\n- Mapper tables: `network.to_handshake_status`, `tcp_server.to_handshake_status`, `tcp_server.to_error_code`.\n- `socket.async_close`, and `async.settle_returned` checks a returned value.\n- `peer_blocklist.address_outbound` reads the refusal from the callback.\n\n### Next\n\nTwo follow-ups build on this one: deadlines for the connect and the handshake that report a timeout to the callback, and reachout handles with a doubling backoff for failed attempts.\n\n\n",
+    "draft": false,
+    "pull_request": 5364,
+    "label": "pwojcikdev:connect-outcome-reporting",
+    "created_at": "2026-12-13T17:57:37Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T03:32:22Z",
+    "run_id": null
+  },
+  {
     "hash": "74fb09d401465ec23dad343188f4283b91b138ae",
     "type": "commit",
     "author": "pwojcikdev",
@@ -34450,6 +34510,20 @@
     "docker_tag": "gr0v1ty/nano-node:85d1b8da8a5bdcd142888a2bcdf0e2798b773852",
     "build_started_at": "2024-04-10T04:08:50Z",
     "run_id": "8625821832"
+  },
+  {
+    "hash": "85e9b843d2d5e3cc362d2444866fb1299876264d",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Start HTTP callbacks ahead of the cementing set (#5379)\n\nhttp_callbacks registers its block_confirmed observer in its\nconstructor, and the observer posts each confirmation to the\ncomponent's worker pool, which only starts in http_callbacks::start ().\nThe node started the cementing set, whose notifications report\nconfirmed blocks, before the callbacks, so a block confirmed while the\nnode was starting could be posted to a pool that had not started.\n\nThe node now starts the callbacks before the cementing set, as it\nalready does for active_elections, whose cementing observer posts to\nits own pool in the same way.",
+    "pull_request": "5379",
+    "created_at": "2026-12-22T03:03:57Z",
+    "landed_at": "2026-12-22T03:03:57Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T03:32:22Z",
+    "run_id": null
   },
   {
     "hash": "85f68c27a869de84e6357d008f35a5ad8e123a51",
@@ -42210,6 +42284,22 @@
     "run_id": "21096524948"
   },
   {
+    "hash": "a42e43f84db1ad5fa4c7e368e1bddffa1c5a420c",
+    "type": "pull_request",
+    "title": "Collect what an election decides and act on it in one place",
+    "author": "pwojcikdev",
+    "body": "`nano::election` made its node calls, statistics and log lines in between its decisions: routing votes, letting a block through the network filter again, forcing a new winner into the ledger, casting this node's vote, and recording and cementing a confirmation all happened inside the code that records votes and blocks and tallies them. This change separates deciding from acting.\n\n- The decisions sit in private helpers (`vote_locked`, `publish_locked`, `tick_locked`, `confirm_once`, `transition` and the expiry check). They only change the election and fill a `nano::election_effects` with what the event asks of the node: a hash to route votes for, one to stop routing, a block to let through the network filter again, a new winner to force, a vote to cast, a confirmation to record, an expiry to trace, and whether the election wants to be ticked again.\n- `perform` counts, logs and carries the effects out before the election mutex is released, so the effects of two events never run in the wrong order. `confirm_once` no longer releases the mutex itself, so the lock is no longer passed down through the helpers.\n- Each public method reads the steady clock once, with the mutex held, and passes that time to everything that stamps or compares times. `publish` reads it again when it retakes the mutex after looking up cached votes, and `tick` keeps taking its time from the election loop, so a state change made by a tick is stamped with that time. The duration of a confirmed election runs to the start of the event that confirmed it. Only the wall-clock time of a confirmation is still read where it is recorded.\n\nA few leftovers go on the way:\n- `state_change` dated from when the state was an atomic. It took the state the caller expected next to the one it wanted and returned false when the election moved. `transition` takes the wanted state alone and returns whether the election moved, and every state write goes through it.\n- `publish` offered a fork to a full ballot, was refused, looked up the cached votes behind the fork and offered it again. It now looks them up first when the ballot is full and offers the fork once.\n- Nothing but a no-op in one test ever passed a confirmation callback, and the vote callback was only a hook for three vote router tests, which use the `insert_action` of the vote cache instead. Both are gone.\n- `confirmation_request_count`, `vote_broadcast_count` and `is_quorum` were atomics although every write to them happens under the election mutex. The request count repeated the one the pacing keeps for its backoff, so the status reads that one. The other two are plain private members. The `confirmation_active` RPC, the tests and a slow test read the counters from `get_status ()`.\n\nWhat behaves differently:\n- `election/broadcast_vote` and `election/broadcast_vote_final` include the final vote cast at first quorum. Until now only the election's status counted that one. The trace of a cast vote names the hash voted for instead of the whole winner block.\n- The `election/confirm_once_failed` stat is gone. Only `force_confirm`, which nothing but tests calls, could reach it.\n- A full ballot always looks up the cached votes behind a new fork, even when the votes recorded in the election would have been enough to let it in.\n- An event's node calls run after the whole event was applied instead of partway through it. A fork that replaces another is routed before the evicted block's route is released, an event that changes the state more than once asks to be ticked once, the log line for a winner change reports the state the event ended in, a confirmation is recorded and traced before its winner is handed to the block processor, and the request to tick a confirmed election is posted before the mutex is released instead of just after.\n\nThis is the first part of the election refactor. Later parts give an election a host in place of the node and move its state machine into `nano::election_core` in `nano/secure`, where it can be tested without a node.\n",
+    "draft": false,
+    "pull_request": 5386,
+    "label": "pwojcikdev:election-effects",
+    "created_at": "2026-12-22T02:13:18Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T03:32:22Z",
+    "run_id": null
+  },
+  {
     "hash": "a433b377e743f82aeb5ee6a970fc9abf9a135afa",
     "type": "pull_request",
     "title": "Fix teardown races in the vote solicitor and stale election tests",
@@ -45399,6 +45489,22 @@
     "build_status": "pass",
     "docker_tag": "gr0v1ty/nano-node:b10ab55e69252e804b386fef33088acad31c7d03",
     "landed_at": "2023-09-12T17:35:12Z"
+  },
+  {
+    "hash": "b10e7de4c3408f369d5642c83beb82906c6f55cf",
+    "type": "pull_request",
+    "title": "Queue tasks posted to a thread pool before it starts",
+    "author": "pwojcikdev",
+    "body": "`nano::thread_pool` created asio's thread pool in `start ()`, so a task posted earlier had no queue to wait in and failed a release assert. HTTP callbacks could get there: their observer is registered when the node is built, and a confirmation can reach it before `http_callbacks::start ()`, or on the inactive node behind `--debug_rpc`, which never starts.\n\n- The queue now exists from construction, and `start ()` only adds the threads that run it. Tasks and delayed tasks posted earlier wait and run once the pool starts. A delay counts from the call.\n- `stop ()` waits for the running tasks and destroys the ones that never ran, whether or not the pool had started. Tasks posted afterwards are dropped, as before.\n- Tasks that never ran are destroyed without holding the pool's mutex, so a task whose captures post again while being destroyed does not block the stop.\n- `running ()` tells whether the pool runs the tasks posted to it. It turns false as soon as `stop ()` is called, while `alive ()` stays true until the threads have been joined.\n- The Windows workaround in `stop ()` is removed. It covered a hang in asio's `thread_pool` destructor (chriskohlhoff/asio#431) that is fixed since Boost 1.73, and the repository uses Boost 1.87.\n- The member definitions move out of the class body into `thread_pool.cpp`, with the `post` and `post_delayed` templates below the class.\n\nNew tests cover posting before and during the start, stopping a pool that never started, stopping with a task still queued, and an HTTP callback for a confirmation that arrives before the node starts.\n",
+    "draft": false,
+    "pull_request": 5380,
+    "label": "pwojcikdev:thread-pool-drop-when-not-running",
+    "created_at": "2026-12-18T18:07:16Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T03:32:22Z",
+    "run_id": null
   },
   {
     "hash": "b123c301687c36f34f7dda7834b012d3e0d1f041",
