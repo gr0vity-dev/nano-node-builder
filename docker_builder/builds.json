@@ -20226,6 +20226,20 @@
     "docker_tag": "gr0v1ty/nano-node:4e7c8d786e6a1c52bbf72862d3cc5031895175e5"
   },
   {
+    "hash": "4e8768f8f0719d59a949700f79d3944f8c0488f7",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Queue tasks posted to a thread pool before it starts (#5380)\n\n* Move thread_pool member definitions out of the class body\n\nThe class body of nano::thread_pool now holds declarations only. Its\nmember functions are defined in thread_pool.cpp, except the post and\npost_delayed templates, which are defined in the header below the\nclass. Nothing changes in behaviour.\n\n* Remove the Windows shutdown workaround from thread_pool\n\nstop () stopped asio's Windows I/O context by hand, because destroying\nan asio thread pool could hang when an I/O object such as a timer had\nbeen used with it. Asio fixed that in Boost 1.73, where the context\nstops and joins its own thread as it shuts down, and the repository\nuses Boost 1.87.\n\n* Queue tasks posted to a thread pool before it starts\n\nThe pool created asio's thread pool in start (), so a task posted\nearlier had no queue to wait in and failed a release assertion.\n\nThe queue now exists from construction and start () only adds the\nthreads that run it, so tasks and timers posted earlier wait and run\nonce the pool starts. Stopping a pool, started or not, destroys the\ntasks that never ran, and tasks posted afterwards are dropped as\nbefore. They are destroyed without holding the pool's mutex, since a\ntask's captures may post again as they go.\n\nrunning () tells whether the pool runs what is posted to it. It turns\nfalse as soon as stop () is called, while alive () stays true until the\nthreads have been joined.\n\n* Test a confirmation that arrives before HTTP callbacks start\n\nA node that is built but not started takes up the callback of a\nconfirmation and sends it once it starts.\n\n* Start every thread pool explicitly\n\nThe node and the wallets created their pools with auto start, which\nbegan the threads in the constructor so that the pools could take tasks\nbefore the node started. Tasks posted before the start now wait in the\nqueue, so auto start is not needed any more.\n\nnode::start () starts the node's pools ahead of everything else, and\nwallets::start () starts the wallets' pool. --debug_rpc starts the\nworker pool itself, because its node never starts and many RPC commands\nrun there. A node that is only built runs no pool threads.\n\nwallets.destroyed_wallet_running_precache waited for the wallets' pool\nto hand over a precache before it started the wallets, and now starts\nthem first.",
+    "pull_request": "5380",
+    "created_at": "2026-12-22T22:56:39Z",
+    "landed_at": "2026-12-22T22:56:39Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T23:16:39Z",
+    "run_id": null
+  },
+  {
     "hash": "4eee8264f0dad17734d37a777bb87e129f2d89ce",
     "type": "commit",
     "created_at": "2023-09-18T05:05:11Z",
