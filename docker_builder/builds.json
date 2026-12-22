@@ -30484,6 +30484,22 @@
     "run_id": "11668642102"
   },
   {
+    "hash": "768ffb5c25c8d0b38b1f5027611ab95aa4f309ae",
+    "type": "pull_request",
+    "title": "Apply the enable_voting flag before building the node's components",
+    "author": "pwojcikdev",
+    "body": "The `--enable_voting` flag turned voting on in the body of the node's constructor, after the node's components had been built. The vote replier copies the setting when it is built, so on a node started with the flag but without `enable_voting` in `config-node.toml` it stayed off: the node voted, but refused every confirmation request and dropped it as `message_drop.confirm_req`.\n\n`apply_flag_overrides` now applies the flag together with the other flags that change the config, so every component is built with the final setting. The vote replier was the only one holding a copy from before the override; the rest read the node's config after construction.\n\nThe flag is applied ahead of the `peering_only` override, so a peering-only node does not vote even with it. The daemon and the Qt wallet already refuse to start with both flags.\n\nTests:\n- `vote_replier.enable_voting_flag` builds a node with voting off in its config and the flag on, and checks that a confirmation request is accepted and answered with the local representative's final vote.\n",
+    "draft": false,
+    "pull_request": 5387,
+    "label": "pwojcikdev:enable-voting-flag",
+    "created_at": "2026-12-22T04:30:37Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T04:58:59Z",
+    "run_id": null
+  },
+  {
     "hash": "769456146d44a6c4cd827c99a5201475601df2ba",
     "type": "commit",
     "author": "pwojcikdev",
@@ -45517,7 +45533,7 @@
     "label": "pwojcikdev:thread-pool-drop-when-not-running",
     "created_at": "2026-12-18T18:07:16Z",
     "built_at": null,
-    "build_status": null,
+    "build_status": "building",
     "docker_tag": null,
     "build_started_at": "2026-12-22T03:32:22Z",
     "run_id": null
