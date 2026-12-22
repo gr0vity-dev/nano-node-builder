@@ -43655,6 +43655,22 @@
     "run_id": "8247240799"
   },
   {
+    "hash": "a8aa20cead79ea4523a2ffaac4c3f808674a5e77",
+    "type": "pull_request",
+    "title": "Pace peer reachouts by the config and expire stored peers by running time",
+    "author": "pwojcikdev",
+    "body": "The node stores the peers it has been connected to and contacts them again after a restart. This changes how often it contacts them and when it forgets them.\n\n### Reachout\n\n- `[node.network] peer_reachout` and `cached_peer_reachout` set the time between two reachouts. Any value other than 0 used to only switch the loop on, and both loops ran at a fixed 250 ms. The default of `cached_peer_reachout` changes from 1 s to 250 ms, so a node that never set it keeps its pace. A node whose config sets either value now runs at that value, which includes configs generated with `--use_defaults`.\n- The pause between two peers ends when the node stops, so a long interval does not hold up the shutdown.\n- The round that contacts every stored peer once at startup moves from `node::add_initial_peers ()` to `network_reachout::reachout_cached ()`, next to the loop that contacts the same peers. `--disable_add_initial_peers` still turns it off.\n\n### Peer history\n\n- Only the time the node has been running counts toward `erase_cutoff`, one hour by default. Downtime used to count too, so after a longer one the first pass erased every peer that was not connected by then. A restart now gives every stored peer a fresh cutoff.\n- `[node.peer_history]` takes `erase_cutoff` and `check_interval`, both in seconds. The section was written to the config empty and ignored when read.\n- `peer_history::trigger ()` runs a pass right away. It had no effect before.\n- A peer whose channel has closed is no longer recorded as just seen.\n- The peers table is walked without reading its values. Releases up to V26 stored peers with an empty value, which failed an assertion in debug builds.\n\n`network_reachout` and then `peer_history` now start last in `node::start ()`, so the startup round reads the stored peers before any of them can expire.\n\nNew tests cover the pace of both loops, a stop during a pause, the startup round, expiry before and after the cutoff, triggers, closed channels, the config keys and peers stored with an empty value.\n",
+    "draft": false,
+    "pull_request": 5393,
+    "label": "pwojcikdev:peer-reachout-and-history",
+    "created_at": "2026-12-22T20:56:08Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T22:26:57Z",
+    "run_id": null
+  },
+  {
     "hash": "a8b251bf5492b362806f49373e9ad1a3c4dd0d25",
     "type": "pull_request",
     "title": "Refactor bootstrap into context + strategy pattern",
@@ -48397,6 +48413,22 @@
     "build_started_at": "2024-05-14T11:08:37Z",
     "run_id": "9081135199",
     "landed_at": "2024-05-12T16:23:05Z"
+  },
+  {
+    "hash": "bc9590ba51a37c3ae023d38f3ce253d7717d6883",
+    "type": "pull_request",
+    "title": "Check for a stop before the rep tier and telemetry loops sleep",
+    "author": "pwojcikdev",
+    "body": "Stopping a node could take ten minutes when the stop came at the wrong moment. The rep tier loop calculates the tiers without holding its mutex and then slept until the next calculation without checking whether it had been stopped in the meantime. `stop ()` notifies the loop once and waits for its thread, so a notification that came during a calculation reached nobody, and `stop ()` waited for the whole interval: ten minutes, or half a second on the dev network. The telemetry loop did the same around its requests and broadcasts, with a sleep of 30 seconds at the default intervals.\n\nBoth loops now check the flag that `stop ()` sets before they sleep. The telemetry loop also checks for a trigger, which got lost in the same way and was served only after the sleep. Only tests trigger it today. The timing of the periodic passes is unchanged.\n\nTests:\n- `rep_tiers.stop_during_calculation` (new): ten stops that come during a calculation take less than half of the five seconds that ten missed ones would.\n- `telemetry.stop_during_requests` (new): a stop that comes while the loop is sending requests ends it as soon as they are sent.\n- `telemetry.trigger_during_requests` (new): a trigger that comes while the loop is sending requests gets requests of its own right away.\n",
+    "draft": false,
+    "pull_request": 5392,
+    "label": "pwojcikdev:run-loop-stop-signal",
+    "created_at": "2026-12-22T20:50:14Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T22:26:57Z",
+    "run_id": null
   },
   {
     "hash": "bc959f5d0776019a2fcefaf93cbc01d1192311c3",
