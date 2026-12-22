@@ -454,6 +454,22 @@
     "run_id": "7470516887"
   },
   {
+    "hash": "021d0dd9f4ff3312ddfa98c23390abdefd320735",
+    "type": "pull_request",
+    "title": "Throw when the OpenCL setup fails instead of reporting it through a bool",
+    "author": "pwojcikdev",
+    "body": "The constructors of `nano::opencl_work` and `nano::opencl_environment` reported errors through a `bool &` parameter. `opencl_work` now throws when its setup fails, and `opencl_environment` has nothing left to report.\n\n- The `opencl_work` constructor throws `std::runtime_error` naming the step that failed, with the OpenCL error code where there is one. The nested ifs around the OpenCL calls are now a straight run of checks.\n- It delegates to a private constructor that holds no OpenCL objects yet, so the destructor still runs on what a failed setup leaves behind.\n- `opencl_work::create` catches the exception, logs it and returns null, so the node, the wallet and `--debug_opencl` see no difference.\n- The flag of `opencl_environment` only repeated whether the OpenCL library was loaded. The code that builds one now reads `nano::opencl_loaded` instead.\n\nThe log lines keep their text. When the OpenCL program does not build, the device log now comes before the error line instead of after it.\n\nThe new test `work.opencl_unknown_device` asks for a platform and for a device the machine does not have, and expects no work generator from either.\n",
+    "draft": false,
+    "pull_request": 5394,
+    "label": "pwojcikdev:opencl-setup-throws",
+    "created_at": "2026-12-22T22:32:32Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T22:50:14Z",
+    "run_id": null
+  },
+  {
     "hash": "022a10f24f89a9e18a6225dd6f46ec9b0a96bb42",
     "type": "commit",
     "created_at": "2023-03-14T23:58:22Z",
@@ -58359,6 +58375,20 @@
     "build_status": null,
     "docker_tag": null,
     "build_started_at": "2026-10-24T17:32:01Z",
+    "run_id": null
+  },
+  {
+    "hash": "e510cbc630bb71e3c54baa1067842e0d676c5ad7",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Report a connect's outcome once the attempt is over (#5364)\n\n* Close transport objects with async_close after the boost naming\n\nThe socket, the server and the channel closed without waiting through\nclose_async. They now do it through async_close, named like the socket's\nasync_connect, async_read and async_write, and it takes an optional\ncallback that runs once the socket is closed, with the error of the\nclose itself.\n\n* Rename tcp_server's helpers after what they do\n\nstart_impl serves the connection and becomes serve. receive_message_impl\nreads the message receive_message counts and becomes read_message.\nread_socket reads bytes into the server's buffer and becomes read_bytes.\nsend_handshake_request sends the query and becomes send_handshake_query,\nlike everything else about it. to_realtime_connection registers a channel\nrather than mapping a value and becomes switch_to_realtime.\n\n* Name the reason a handshake ends without a channel\n\nA handshake that ended without a channel left a stat and a debug log\nline behind, but nothing that said why.\n\nThe handshake now ends with a nano::transport::handshake_status naming\nthe reason: a message that could not be read, from another network or\nin an outdated version, a handshake version this node no longer\naccepts, the node's own id, another genesis, a response to no query or\nwith a bad signature, realtime connections being disabled, or the\nchannel container refusing the peer. network::verify_handshake_response\nbecomes check_handshake_response and returns a handshake_verdict.\ntcp_channels answers with an admission_result that tells a live channel\nto the same node (duplicate) apart from an endpoint or node id still\nheld by another or a closed channel (occupied), and the server logs the\nreason with the aborted handshake.\n\n* Let settle hand back what the coroutine returned\n\nsettle reported only the error a coroutine ended with, so a caller that\nneeded the coroutine's value could not run it through settle.\n\nsettled now carries the coroutine's io_result, the value it returned or\nthe error it returned or threw, next to the message of an unexpected\nexception. A coroutine without a result settles as one that returns\nsuccess.\n\n* Report a connect's outcome once the attempt is over\n\ntcp_listener::connect reported success as soon as the TCP connection\nwas up and returned whether it refused the connect itself, so a caller\nlearned nothing about the handshake and had to handle a refusal twice.\n\nconnect and tcp_channels::start_tcp now return nothing, and the\noptional callback runs once, when the attempt is over: when this node\nrefuses the connect or the TCP connect fails, and after the handshake\notherwise. A refusal carries an error_network code, with new\nmax_attempts and max_attempts_per_ip codes, and a handshake that ends\nwithout a channel carries the nano::error_handshake code of its reason.\nAn empty error code means a channel was made.\n\nA refusal before any socket is opened is reported by connect itself,\nonce it has let go of the listener's lock. The attempt reports a\nfailed TCP connect and a refusal of the connected socket. For an\nadmitted connection the server reports: it starts in admit with a copy\nof the callback, and serve runs the connection in two phases, the\nhandshake and then realtime messages, each through settle. Between\nthem it reports how the handshake ended, its status, a socket error or\nan exception, and lets go of the callback. A scope guard closes the\nsocket however serve ends, which brings Boost.Scope into the build.\n\nmerge_peer releases the reachout when the callback hears that this\nnode refused the connect, and the preconfigured peer reachout logs a\npeer it is already connected to at debug instead of as a failure.",
+    "pull_request": "5364",
+    "created_at": "2026-12-22T22:49:33Z",
+    "landed_at": "2026-12-22T22:49:33Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-22T22:50:14Z",
     "run_id": null
   },
   {
