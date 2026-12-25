@@ -18535,6 +18535,20 @@
     "run_id": "8688402572"
   },
   {
+    "hash": "4828a33a65f13694554acb9ddbb1db7f56e212af",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Keep the receive minimum in the wallets (#5388)\n\nreceive_minimum_set wrote the node's config on its own thread while the\nwallets read the same field on theirs. The wallets now take the minimum\nfrom the config when they are created and keep it behind a lock, and the\ntwo RPCs go through them. The config stays as it was loaded.",
+    "pull_request": "5388",
+    "created_at": "2026-12-25T23:23:50Z",
+    "landed_at": "2026-12-25T23:23:50Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-25T23:51:00Z",
+    "run_id": null
+  },
+  {
     "hash": "48293b86b27f77508d2c2fcd057b969b982e3cad",
     "type": "pull_request",
     "title": "Remove legacy bootstrap",
@@ -22547,6 +22561,20 @@
     "run_id": "41050395581"
   },
   {
+    "hash": "58544ad09c6b25e327ace13d972f9564ce7cd31f",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Pace peer reachouts by the config and expire stored peers by running time (#5393)\n\n* Wait the configured intervals between peer reachouts\n\npeer_reachout and cached_peer_reachout of [node.network] only switched\ntheir loops on and off. Both loops paced themselves by merge_period, a\nconstant of the network. They now wait the configured interval before\neach attempt, and merge_period is gone. Between two rounds they used to\npause twice, now they do so once.\n\nThe pause between two peers of a round was a plain sleep, which a stop\nhad to sit out. Every wait now ends when the component stops, so a long\ninterval does not hold up the shutdown.\n\ncached_peer_reachout defaults to 250 ms instead of 1 s, which is the\npace its loop has run at so far. The dev network keeps its 10 ms for\nboth.\n\n* Walk stored peers without reading their values\n\nReleases up to V26 stored a peer with an empty value, while the iterator\nover the peers table read every value as the time the peer was last\nseen. An empty one came out as zero and failed an assertion in debug\nbuilds. The iterator now yields the endpoints alone, and get (), which\nalready expected an empty value, is the one place that reads a time.\n\nThe peer history looks up the records to erase with find_outside (),\nwhich returns the peers last seen outside a range of times.\n\n* Run a peer history pass as soon as it is triggered\n\ntrigger () woke the loop, but its wait went on unless the history was\nstopping, so a trigger had no effect. It now sets a flag that ends the\nwait and that the loop clears before the pass. A trigger that comes\nduring a pass gets a pass of its own once that one is done.\n\nThe new tests run a peer history of their own over a separate store, so\nthe one inside the node does not interfere.\n\n* Leave closed channels out of the peer history\n\nThe network lists a closed channel until its next purge, and a pass of\nthe peer history recorded the peer behind every channel listed. It now\nskips channels that are no longer alive, so a peer that is gone is not\nrecorded as just seen.\n\n* Count only running time toward the expiry of stored peers\n\nA peer cannot be seen while the node is down, yet that time counted\ntoward the cutoff. After a downtime longer than the cutoff, the first\npass erased every peer that was not connected by then. Nothing expires\nnow until the history has been running for erase_cutoff.\n\nA restart therefore gives every record a fresh cutoff, and a node that\nrestarts more often than that keeps all of its records.\n\nA pass also reads the clock once, for the times it records as well as\nfor the expiry.\n\n* Move the start-up reachout round into the reachout component\n\nA starting node contacts every cached peer once. That round was\nnode::add_initial_peers (), apart from the loops of network_reachout\nthat contact the same peers. It is now\nnetwork_reachout::reachout_cached (), which start () runs ahead of the\nloops. The disable_add_initial_peers flag still turns it off.\n\nThe component starts at the end of node::start (), where the round was.\nIts loops used to start near the top. The peer history starts after it,\nso the round reads the stored peers before any of them can expire.\n\n* Read the peer history settings from the config\n\n[node.peer_history] was written to the config as an empty section and\nits content ignored when read. It now holds erase_cutoff and\ncheck_interval, both in seconds.",
+    "pull_request": "5393",
+    "created_at": "2026-12-25T23:36:47Z",
+    "landed_at": "2026-12-25T23:36:47Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-25T23:51:00Z",
+    "run_id": null
+  },
+  {
     "hash": "585e3b66ab62be9250cbd43190c7fdd5a75c7bff",
     "type": "pull_request",
     "title": "Compile time autumn2024",
@@ -23765,6 +23793,22 @@
     "landed_at": "2024-03-09T20:38:30Z"
   },
   {
+    "hash": "5c84b09fa9d64292b13f05063add8ff1b2bf20f0",
+    "type": "pull_request",
+    "title": "Check for a stop before the rep tier and telemetry loops sleep",
+    "author": "pwojcikdev",
+    "body": "Stopping a node could take ten minutes when the stop came at the wrong moment. The rep tier loop calculates the tiers without holding its mutex and then slept until the next calculation without checking whether it had been stopped in the meantime. `stop ()` notifies the loop once and waits for its thread, so a notification that came during a calculation reached nobody, and `stop ()` waited for the whole interval: ten minutes, or half a second on the dev network. The telemetry loop did the same around its requests and broadcasts, with a sleep of 30 seconds at the default intervals.\n\nBoth loops now check the flag that `stop ()` sets before they sleep. The telemetry loop also checks for a trigger, which got lost in the same way and was served only after the sleep. Only tests trigger it today. The timing of the periodic passes is unchanged.\n",
+    "draft": false,
+    "pull_request": 5392,
+    "label": "pwojcikdev:run-loop-stop-signal",
+    "created_at": "2026-12-22T20:50:14Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-25T23:51:00Z",
+    "run_id": null
+  },
+  {
     "hash": "5c85d55836b0b3f58a25b338a7e0bbbac6ae2766",
     "type": "commit",
     "author": "pwojcikdev",
@@ -24263,6 +24307,22 @@
     "build_started_at": "2025-01-13T22:29:58Z",
     "run_id": null,
     "landed_at": "2025-01-04T12:29:41Z"
+  },
+  {
+    "hash": "5e5437b881dd48ed0c6bce0dda4a2339c9072f5c",
+    "type": "pull_request",
+    "title": "Count every cemented block and remove the stats aggregate flag",
+    "author": "pwojcikdev",
+    "body": "`ledger::cement` passed the number of blocks it cemented to `stats.inc`. The third argument there was not an amount but a flag, `aggregate_all`, that also counted the event under the type's `all` detail. An amount converts to it without a warning, so every call added one to `ledger.cemented`, however many blocks it cemented, and one to `ledger.all` when it cemented any.\n\n### Ledger count\n\n`ledger::cement` now calls `stats.add` with the number of blocks, so `ledger.cemented` goes up together with `confirmation_height.blocks_cemented`, which is counted block by block.\n\n### Aggregate flag\n\n`stats::inc` and `stats::add` no longer take the flag. Only `channel::send` and `channel::send_buffer` used it on purpose, to count each message under its own type and in a total over all types. They now count the total themselves, so `message.all` and `message_drop.all` keep their values. An amount passed to `inc` no longer compiles.\n\n### Tests\n\n- `ledger.cemented_blocks_counted`: cementing a block with an uncemented block below it counts two, and cementing it again counts nothing.\n- `channel.messages_counted`: sent and dropped messages, handed over as a message or as a serialized buffer, count under their own type and in the total.\n- `stats.count_type_excludes_all`: the count of a whole type leaves out its `all` detail. It replaces `stats.counters_aggregate_all`, which tested the flag.\n\n### Changed stats\n\n- `ledger.cemented` now grows by the number of blocks cemented instead of by one per call.\n- `ledger.all` is no longer counted.\n",
+    "draft": false,
+    "pull_request": 5396,
+    "label": "pwojcikdev:ledger-cemented-count",
+    "created_at": "2026-12-25T17:03:39Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-25T23:51:00Z",
+    "run_id": null
   },
   {
     "hash": "5e5905f3c479d331707c341cf2c108038f79d1e0",
@@ -58522,6 +58582,20 @@
     "build_started_at": "2024-02-23T10:36:25Z",
     "run_id": "8017972262",
     "landed_at": "2024-02-19T20:08:45Z"
+  },
+  {
+    "hash": "e4f68ed6ceaee6fdebfb5c2112470f4853289dc7",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Give fork, gap and duplicate blocks their own wallet errors (#5389)\n\nwallet::submit_block reported every block the node did not take as\nblock_rejected, which reads as if the block were gone for good. A fork\ncan still win an election, a block with a gap is normally kept and\nprocessed once the missing block arrives, and an old block is in the\nledger already.\n\nThey are now reported as block_fork, block_gap_previous,\nblock_gap_source and block_old, each with a text of its own in the RPC\nanswers of send, receive and account_representative_set.\nblock_rejected is left for blocks the node found invalid.",
+    "pull_request": "5389",
+    "created_at": "2026-12-25T23:22:38Z",
+    "landed_at": "2026-12-25T23:22:38Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-25T23:51:00Z",
+    "run_id": null
   },
   {
     "hash": "e50552eefd9839da0fe1aa5bcd454855d20ee7f3",
