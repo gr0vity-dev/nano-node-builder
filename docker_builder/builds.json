@@ -16967,6 +16967,22 @@
     "landed_at": "2024-04-29T18:29:56Z"
   },
   {
+    "hash": "427bc7148c11e616ce21327ea5256f980fe2862f",
+    "type": "pull_request",
+    "title": "Throw when bytes do not parse instead of reporting it through bools",
+    "author": "pwojcikdev",
+    "body": "Reading an object from bytes reported failure through `bool &` constructor parameters and `bool` returns, which left a half-read object behind for any caller that missed the check. The deserializers now throw a dedicated exception, `nano::deserialization_error`, and only a few entry functions catch it.\n\n- `serialize` and `deserialize` stay a pair of members. `deserialize` returns nothing and throws, and so do the constructors that take a stream. Every function that can throw says so with `@throws`.\n- `nano::try_deserialize<T> (stream, args...)` returns a `std::optional` for callers that want to know whether a value reads. `nano::try_deserialize_block` returns null instead, since a block is abstract.\n- `nano::deserialize_message_payload` reads the message a header announces and throws, the way `nano::deserialize_block` does. `nano::try_deserialize_message_payload`, `nano::try_deserialize_message_header` and `nano::try_deserialize_message` return a `nano::deserialize_result<T>`, a `boost::system::result` with the value or the status it was refused with, in place of a tuple.\n- A message that does not parse ends the connection, so a peer can cause one throw per connection. The one failure that keeps the connection open, a vote message in a payload version this node does not read, is recognized from its version byte before parsing.\n- The block JSON readers throw `boost::property_tree::ptree_error`, the exception Boost itself throws for a missing field, and all five block types now refuse JSON that names another type. `nano::try_deserialize_block_json` returns null instead.\n- `value ()` of a failed `boost::system::result` over one of our enums throws through a single function in `enum_util.hpp`, which replaces the wallet's own.\n\nOne behavior changes: the work of a published block is no longer checked while its message is read. The block processor checks it before queueing the block, so such a block is dropped and counted there, as `insufficient_work` under `block_processor` instead of `tcp_server_message_error`. The peer that sent it keeps its connection, where it used to be disconnected.\n",
+    "draft": false,
+    "pull_request": 5390,
+    "label": "pwojcikdev:throwing-deserializers",
+    "created_at": "2026-12-22T16:02:43Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-25T06:57:36Z",
+    "run_id": null
+  },
+  {
     "hash": "427fded3e0975101f991ce97a4cb9c13d4bf02b6",
     "type": "commit",
     "created_at": "2023-03-07T20:45:45Z",
@@ -23469,6 +23485,22 @@
     "docker_tag": "gr0v1ty/nano-node:5b8d7685aa6884baa310369a73146f6a1fc920d2",
     "build_started_at": "2026-06-11T20:11:02Z",
     "run_id": "27374405908"
+  },
+  {
+    "hash": "5b97c433f1b58864c03593a5252bcb4e96ace4ba",
+    "type": "pull_request",
+    "title": "Keep the receive minimum in the wallets",
+    "author": "pwojcikdev",
+    "body": "The `receive_minimum_set` RPC assigned `node.config.receive_minimum` while the wallets read that field from their own threads, with no lock between them. A check made at that moment could compare a send with a mix of the old and the new amount, and leave out a send that either of them lets through, until the next receivable search picks it up.\n\nThe wallets now take the minimum from the config when they are created and keep the live value behind a lock, read with `get_receive_minimum ()` and changed with `set_receive_minimum ()`. All three places that compare a send with the minimum use it: the check of a send that was just cemented, the receivable search, and the receive action. The two RPCs go through the wallets as well. Their requests and responses are the same as before, and a minimum set over RPC still lasts until the node restarts.\n\n`node.config.receive_minimum` keeps the value the node was started with, so code that needs the current minimum asks the wallets.\n\nTests:\n- `wallets.set_receive_minimum` (new): a minimum set at run time applies in all three places.\n- `wallets.set_receive_minimum_concurrent` (new): the minimum is set while a send is checked against it, and the send's receive is queued every time.\n- `rpc.receive_minimum_set` also checks that `receive_minimum` reports the new amount and that the config is left alone.\n",
+    "draft": false,
+    "pull_request": 5388,
+    "label": "pwojcikdev:receive-minimum-in-wallets",
+    "created_at": "2026-12-22T15:15:59Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-25T06:57:36Z",
+    "run_id": null
   },
   {
     "hash": "5b9a1069095482f13050976e2848c25e4a056ba9",
@@ -44566,6 +44598,22 @@
     "run_id": "24091889549"
   },
   {
+    "hash": "abf41d0205523d379442c8f72d882faaf7d05820",
+    "type": "pull_request",
+    "title": "Give fork, gap and duplicate blocks their own wallet errors",
+    "author": "pwojcikdev",
+    "body": "Follow-up to #5385. `wallet::submit_block` reported every block status other than `progress` as `block_rejected`, so `send`, `receive` and `account_representative_set` answered \"Block was rejected by the node\" for blocks that are in the ledger already or can still get there. A fork can still win an election, a block with a gap is normally kept and processed once the missing block arrives, and an old block is in the ledger already.\n\nThese statuses now have reasons of their own:\n\n| Block status | Reason | RPC error |\n|---|---|---|\n| `fork` | `block_fork` | Block is a fork |\n| `gap_previous` | `block_gap_previous` | Previous block is missing |\n| `gap_source` | `block_gap_source` | Source block is missing |\n| `old` | `block_old` | Block is already in the ledger |\n\n`block_rejected` is left for blocks the node found invalid. `to_error_wallet` maps a block status to its reason.\n\n`wallet.submit_block` now expects the new reasons. `wallet.submit_block_gap` checks that blocks with a missing previous or source block land once it arrives, and `wallet.to_error_wallet` pins the mapping.\n",
+    "draft": false,
+    "pull_request": 5389,
+    "label": "pwojcikdev:wallet-block-status-errors",
+    "created_at": "2026-12-22T16:00:36Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-25T06:57:36Z",
+    "run_id": null
+  },
+  {
     "hash": "ac04d88fc5a7e4ba2fb5dd0746158896c290b6b4",
     "type": "pull_request",
     "title": "Make election behavior mutable to support dynamic behaviour transition",
@@ -51256,6 +51304,22 @@
     "docker_tag": "gr0v1ty/nano-node:c8ef4beaedb9a87aafee88dcabefa932729131bd",
     "build_started_at": "2024-05-11T15:03:49Z",
     "run_id": "9044543556"
+  },
+  {
+    "hash": "c8efb2948da3afa638ed8207b43b08ee273a372b",
+    "type": "pull_request",
+    "title": "Run every wallet operation in a transaction that holds its wallet",
+    "author": "pwojcikdev",
+    "body": "Follow-up to #5216, #5346 and #5361. A wallet was kept from being destroyed under an operation by three things that every operation combined by hand, in the right order: the wallet write transaction, `wallets::mutex` and a `closed` flag on the wallet. This replaces them with transaction types in `nano::wallet`, modelled on those of `nano::secure`, that hold the wallets they work on.\n\n### Transactions\n\n- `nano::wallet::read_transaction` and `write_transaction` are a store transaction together with the wallets it holds. No wallet is destroyed while a transaction holds it.\n- Beginning one fails with `wallet_not_found` once the wallet is destroyed, which replaces the checks of the `closed` flag.\n- `wallet_store` takes only these types and reaches the wallet's table through them. Using a wallet without holding it no longer compiles, and a transaction on another wallet is stopped by an assert.\n- The lock behind it belongs to `wallet_table`, one per wallet. Reads and writes share it, since the store has a single writer anyway. Destroying a wallet closes the table first and then waits for the transactions that still hold it, so everyone else is refused at once instead of queueing behind a long read.\n- A transaction takes the wallet's lock before it begins in the store, so it never reads a state of the store that is older than the wallet. It can hold several wallets: the two of a move, or all the open ones for a lookup.\n- A thread has at most one wallet transaction open, which debug builds check.\n\n### Wallets\n\n- Every operation in `wallet.cpp` runs in such a transaction. Reading one wallet no longer holds up another, or the lookups over all of them.\n- A wallet is gone from the moment its destruction begins. `open ()`, the list and the count of the wallets leave it out from then on, so an RPC request that comes in during the wait answers \"Wallet not found\".\n- `create` and `create_from_json` list a new wallet before the transaction that creates it is committed, so that a `reload` in between does not open its table a second time.\n- Lookups and scans over all wallets still read them in one transaction, now through `tx_begin_read_all`.\n- The list of wallets is a `nano::locked`, and `wallets::mutex` is gone. The two scan threads wait with a mutex of their own, `scan_mutex`.\n\n### Shorter write transactions\n\n- Entering a password writes nothing to the store, so it no longer takes the write transaction. Other wallets can be written while the key is derived from the password. Attempts on one wallet take turns through a mutex of that wallet, `password_mutex`, until their outcome is reported. `wallet::lock` takes it too, so that a lock is not undone by an attempt that is under way.\n- `rekey` derives the key of the new password ahead of its write transaction, and `change_seed` searches the ledger for accounts in use ahead of its own. Both refuse a locked wallet before that, and check it again when they write.\n- A password attempt, `rekey` and `unlocked_with_empty_password` have no transaction open while they derive a key, so callers that wait for a derivation take up no reader slots of the store.\n\n### Measurements\n\nOn a release build, 99% of the lookups in one wallet finished within 4-7 ms while another wallet with 100,000 accounts was being read, and finish within 0.02 ms now. 99% of the writes to one wallet during password attempts on another finished within 30 ms, and within 0.6 ms now.\n\nA lookup over all wallets takes a little longer, because it takes the lock of each of them. For a cemented send to an account that none of the wallets holds:\n\n| wallets | before | after |\n|---|---|---|\n| 1 | 1.2 µs | 1.4 µs |\n| 10 | 5.2 µs | 6.5 µs |\n| 100 | 49 µs | 62 µs |\n\n### Tests\n\n- The new suite `wallet_table` covers the transactions without a node: beginning, holding and committing them, closing a wallet while transactions are open or waiting for the writer, and transactions on several wallets.\n- What waits for whom: `wallets.destroy_waits_for_writes`, `destroy_in_progress`, `operations_during_read` and `destroy_removed_meanwhile`.\n- The list of wallets and the scans: `wallets.create_destroy_during_reload`, `lookup_during_move`, `lookup_in_one_transaction`, `rep_keys_refresh_order` and `insert_representative_during_refresh`.\n- Passwords and seeds: `wallets.lock_during_password_attempt`, `password_outcomes_in_order`, `queued_derivations_hold_no_reader_slot` and `changes_refused_after_preparation`, and `wallet.enter_password_during_write`.\n- `wallets.queued_callers_hold_no_reader_slot` held `wallets::mutex`. It queues refreshes of the representative keys behind one that is held inside the store instead.\n- `nano::test::hooked_wallets_backend` gains hooks that run when a read transaction has been begun, before a write transaction is begun and after its commit.\n\n### Not included\n\n- The RPC handlers and the Qt wallet still make several calls to a wallet where one transaction would do. What a handler answers when its wallet is destroyed between two of them is unchanged.\n- `wallet::import` still parses the export and derives its key inside its write transaction, and `deterministic_restore` still searches the ledger inside its own.\n- A lookup over all wallets lists them right before its transaction begins. It misses an account that is moved within those microseconds into a wallet created in the same moment.\n\n#5388, #5389 and #5391 change some of the same lines. Whichever merges later has a few small conflicts to resolve.\n",
+    "draft": false,
+    "pull_request": 5395,
+    "label": "pwojcikdev:wallet-transactions",
+    "created_at": "2026-12-23T06:30:10Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-25T06:57:36Z",
+    "run_id": null
   },
   {
     "hash": "c8fb366beca4351870168da5221c714ad0074ea5",
