@@ -1,0 +1,15 @@
+Traceback (most recent call last):
+  File "<string>", line 6, in <module>
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/nanolab/main.py", line 13, in main
+    arg_parse.run()
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/nanolab/interface/argparse_commands.py", line 124, in run
+    config = resource_handler.download_and_replace_resources(config_path, path_handler.downloads_path)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/nanolab/config/resources.py", line 98, in download_and_replace_resources
+    globals_[key] = str(self._download(value, destination_path / name))
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/nanolab/config/resources.py", line 110, in _download
+    response.raise_for_status()
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/requests/models.py", line 1167, in raise_for_status
+    raise HTTPError(http_error_msg, response=self)
+requests.exceptions.HTTPError: 503 Server Error: Backend.max_conn reached for url: https://raw.githubusercontent.com/gr0vity-dev/nanolab-configs/main/node-configs/5n4pr_quicktesting_config.toml
