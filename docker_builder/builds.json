@@ -53419,6 +53419,22 @@
     "landed_at": "2024-01-10T21:03:04Z"
   },
   {
+    "hash": "d05a35f1e56bf69d4e42092e8bf99526c262276b",
+    "type": "pull_request",
+    "title": "Throw when bytes do not parse instead of reporting it through bools",
+    "author": "pwojcikdev",
+    "body": "Reading an object from bytes reported failure through `bool &` constructor parameters and `bool` returns, which left a half-read object behind for any caller that missed the check. The deserializers now throw a dedicated exception, `nano::deserialization_error`, and only a few entry functions catch it.\n\n- `serialize` and `deserialize` stay a pair of members. `deserialize` returns nothing and throws, and so do the constructors that take a stream. Every function that can throw says so with `@throws`.\n- `nano::try_deserialize<T> (stream, args...)` returns a `std::optional` for callers that want to know whether a value reads. `nano::try_deserialize_block` returns null instead, since a block is abstract.\n- `nano::deserialize_message_payload` reads the message a header announces and throws, the way `nano::deserialize_block` does. `nano::try_deserialize_message_payload`, `nano::try_deserialize_message_header` and `nano::try_deserialize_message` return a `nano::deserialize_result<T>`, a `boost::system::result` with the value or the status it was refused with, in place of a tuple.\n- A message that does not parse ends the connection, so a peer can cause one throw per connection. The one failure that keeps the connection open, a vote message in a payload version this node does not read, is recognized from its version byte before parsing.\n- The block JSON readers throw `boost::property_tree::ptree_error`, the exception Boost itself throws for a missing field, and all five block types now refuse JSON that names another type. `nano::try_deserialize_block_json` returns null instead.\n- `value ()` of a failed `boost::system::result` over one of our enums throws through a single function in `enum_util.hpp`, which replaces the wallet's own.\n\nOne behavior changes: the work of a published block is no longer checked while its message is read. The block processor checks it before queueing the block, so such a block is dropped and counted there, as `insufficient_work` under `block_processor` instead of `tcp_server_message_error`. The peer that sent it keeps its connection, where it used to be disconnected.\n",
+    "draft": false,
+    "pull_request": 5390,
+    "label": "pwojcikdev:throwing-deserializers",
+    "created_at": "2026-12-22T16:02:43Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-26T10:26:46Z",
+    "run_id": null
+  },
+  {
     "hash": "d05cf12a4ba16e67745d0e51d1690bc366095028",
     "type": "commit",
     "created_at": "2024-03-24T11:55:45Z",
