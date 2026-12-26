@@ -5588,6 +5588,20 @@
     "run_id": "13910025619"
   },
   {
+    "hash": "167006668a7066b63d8462c5191ef82bd9ce2626",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Throw when bytes do not parse instead of reporting it through bools (#5390)\n\n* Throw from value () of any failed result over a nano enum\n\nboost::system::result throws from value () through an overload of\nthrow_exception_from_error, which every enum used as an error had to\nbring along. One constrained template next to enum_to_string now covers\nevery enum in the namespace: a registered one throws std::system_error,\nany other std::runtime_error naming the case. The wallet's own overload\ngoes.\n\n* Name the message deserializers try_deserialize_message\n\nThe three functions report a status and never throw, which sets them\napart from the deserialize functions that are about to.\n\n* Return a result from the message deserializers\n\nA header or message comes back as a deserialize_result, a\nboost::system::result holding it or the status it was refused with, in\nplace of a tuple of both.\n\n* Leave the work of a published block to the block processor\n\nReading a message no longer judges the block it carries. The block\nprocessor checks the work of a block before it queues it, so a block\nwithout enough work is still dropped and counted, while the peer that\nsent it keeps its connection.\n\nSuch a block stays in the duplicate filter, since the same bytes would\nbe refused again. A block refused for lack of room leaves it, as before.\n\n* Throw nano::deserialization_error when bytes do not parse, and add try_deserialize\n\nThe stream reader throws a dedicated type when it is asked for more\nbytes than are left, and so do the parsers that refuse a value.\ntry_deserialize builds a value from a stream and gives nothing where its\nconstructor throws.\n\n* Throw from the block, sideband and hash readers\n\nThe deserialize members return nothing and throw, and so do the\nconstructors that take a stream, in place of a bool error parameter.\ndeserialize_block throws as well, and try_deserialize_block gives null\ninstead.\n\n* Throw from the vote readers\n\nThe deserialize members of votes return nothing and throw, and so do the\nconstructors that take a stream.\n\n* Throw from the stored value readers\n\nThe types the ledger stores throw from deserialize and gain a\nconstructor that takes a stream. The database conversions read them\nthrough try_deserialize, so a value that does not parse comes out empty\ninstead of half read.\n\n* Throw from the message readers\n\nThe deserialize members of messages return nothing and throw, and so do\nthe constructors that take a stream.\n\nReading a payload splits in two. deserialize_message_payload reads the\nmessage its header announces and throws, the way deserialize_block does,\nand try_deserialize_message_payload gives a status instead. A vote\nmessage in a newer payload version is told from its version byte before\nanything can throw, since it is the one failure after which the\nconnection carries on.\n\n* Throw from the block JSON readers\n\nThe block constructors that take JSON throw ptree_error in place of a\nbool error parameter, the exception Boost itself throws for a missing\nfield, and refuse JSON that names another block type.\ndeserialize_block_json throws too, and try_deserialize_block_json gives\nnull instead.",
+    "pull_request": "5390",
+    "created_at": "2026-12-26T18:37:32Z",
+    "landed_at": "2026-12-26T18:37:32Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-26T20:20:12Z",
+    "run_id": null
+  },
+  {
     "hash": "168367ac78f8edcfec2100a367da5d26589086d9",
     "type": "commit",
     "created_at": "2023-04-01T16:45:16Z",
