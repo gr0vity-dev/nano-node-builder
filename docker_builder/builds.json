@@ -54659,6 +54659,20 @@
     "landed_at": "2024-03-08T20:13:58Z"
   },
   {
+    "hash": "d5ccf21f45f89e211582bdeb4e55f00fd5b7a797",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Count every cemented block and remove the stats aggregate flag (#5396)\n\n* Count every cemented block in the ledger stats\n\nledger::cement passed the number of blocks it cemented to stats.inc,\nwhere the third argument is a flag that also counts the event under the\ntype's all detail. Every call therefore added one to ledger.cemented,\nhowever many blocks it cemented, and one to ledger.all when it cemented\nany. Use stats.add, which takes an amount.\n\n* Remove the aggregate flag from nano::stats\n\ninc and add took a trailing bool that also counted the event under the\ntype's all detail, and an amount passed to inc converted to it without\na warning. Only the channel's send functions used the flag on purpose.\nThey now count the all detail themselves, and passing an amount to inc\nno longer compiles.",
+    "pull_request": "5396",
+    "created_at": "2026-12-26T02:20:06Z",
+    "landed_at": "2026-12-26T02:20:06Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-26T02:46:38Z",
+    "run_id": null
+  },
+  {
     "hash": "d5d3465fc256b9b236f8285817ea58348d1257ad",
     "type": "commit",
     "author": "pwojcikdev",
