@@ -22443,6 +22443,20 @@
     "landed_at": "2024-10-24T20:46:33Z"
   },
   {
+    "hash": "57d78ae0be108e2594d695f9cee89138617b460d",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Check for a stop before the rep tier and telemetry loops sleep (#5392)\n\n* Check for a stop before the rep tier loop sleeps\n\nThe loop calculates the tiers without holding its mutex and then slept\nuntil the next calculation without checking whether it had been stopped\nin the meantime. stop () notifies the loop once and waits for its\nthread, so when it came during a calculation the notification reached\nnobody and stop () waited for the whole interval, ten minutes on every\nnetwork but the dev network.\n\nThe loop now checks the flag that stop () sets before it goes to sleep.\n\n* Check for a stop or a trigger before the telemetry loop sleeps\n\nThe loop sends its requests and broadcasts without holding its mutex\nand then slept for half the telemetry interval without checking what\nhad happened in the meantime. A stop () that came while it was sending\nwaited out that sleep, 30 seconds with the default intervals, and a\ntrigger (), which only tests call, was served only after it.\n\nThe loop now checks for both before it goes to sleep. The trigger flag\nis cleared before the requests it asks for are sent, so a trigger that\ncomes while they go out starts another pass.",
+    "pull_request": "5392",
+    "created_at": "2026-12-26T03:14:15Z",
+    "landed_at": "2026-12-26T03:14:15Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-26T03:22:29Z",
+    "run_id": null
+  },
+  {
     "hash": "57e4ba2128f282b1997482b958c9d0eb284696dd",
     "type": "pull_request",
     "title": "Replace Coveralls.io with local report",
