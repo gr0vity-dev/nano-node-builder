@@ -16469,6 +16469,20 @@
     "run_id": "44185500656"
   },
   {
+    "hash": "40b1b4a076b83cd8ef04373e37541a7328bdf30a",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Throw from the OpenCL constructors (#5394)\n\nopencl_work throws when its setup fails, in place of a bool error\nparameter, and its destructor still runs on what had been set up.\nopencl_environment drops its flag, which only repeated whether the\nOpenCL library was loaded.",
+    "pull_request": "5394",
+    "created_at": "2026-12-27T18:56:05Z",
+    "landed_at": "2026-12-27T18:56:05Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-27T20:55:57Z",
+    "run_id": null
+  },
+  {
     "hash": "40b48d6ee4e43c3250d83af018f39faa247b80c7",
     "type": "pull_request",
     "pull_request": 4359,
@@ -23667,6 +23681,20 @@
     "landed_at": "2025-03-01T20:12:56Z"
   },
   {
+    "hash": "5b9b243414860ede17e1a5ee67329531f45eebba",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Make nano::interval elapse on its first call after boot (#5402)\n\n* Move the interval tests into a file of their own\n\nThe interval and interval_mt suites sat in the middle of utility.cpp,\nwhich has nothing else that uses them. They move to the new file\nnano/core_test/interval.cpp unchanged.\n\n* Make interval_mt wrap an interval\n\ninterval_mt repeated the logic of interval line for line under a lock.\nIt now holds an interval and only adds the lock.\n\nThe function bodies move out of both classes, those of reset into the\nnew file nano/lib/interval.cpp.\n\n* Let the time be passed to the elapse of an interval\n\nelapse takes the current time as its last parameter and reads the clock\nonly when it is left out, so the tests can use fixed times. Both classes\nname their clock through an alias.\n\ninterval_mt now reads the clock before it takes the lock. A call that\nwaited for the lock can bring a time older than the last elapse, which\ncounts as not elapsed.\n\n* Make nano::interval elapse on its first call after boot\n\nThe time of the last elapse started out as a zero time point, and the\nsteady clock counts from boot. On a machine that had been up for less\nthan the target, the first elapse returned false, and so did the first\none after a reset. That time is now an optional, which is empty until\nthe first elapse and after a reset.\n\nnetwork_reachout.trigger_reaches_out failed in CI because of this when a\njob reached it within ten minutes of the runner's boot.",
+    "pull_request": "5402",
+    "created_at": "2026-12-27T20:18:40Z",
+    "landed_at": "2026-12-27T20:18:40Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-27T20:55:57Z",
+    "run_id": null
+  },
+  {
     "hash": "5bb0ac41b528b4759cc56404b9f21cddb379f9a2",
     "type": "commit",
     "author": "pwojcikdev",
@@ -24224,6 +24252,22 @@
     "docker_tag": "gr0v1ty/nano-node:5d5de4977e00255324850c2daeb11d489bb7579f",
     "build_started_at": "2026-02-07T09:39:10Z",
     "run_id": "21778050801"
+  },
+  {
+    "hash": "5d5f015bf8221f3472f7ec5c6a564edd22fc67a9",
+    "type": "pull_request",
+    "title": "Run receivable searches in batches on one thread and pace the periodic pass",
+    "author": "pwojcikdev",
+    "body": "The wallets search the ledger for sends that their accounts have not received yet: periodically for all wallets, after an unlock, and when an RPC or the Qt wallet asks for it. Each of these ran on the thread of whoever started it and went through a whole wallet at once. They all run in `nano::wallet::receivable_scan` now, in batches on one thread, and the periodic pass is paced like the other background scans.\n\n### Searches\n\n- A search reads `batch_size` accounts and receivables at a time and can go on in the middle of an account. Each batch has a wallet transaction and a ledger transaction of its own. The ledger transaction used to be renewed only between accounts, so one account with very many receivables kept it open for as long as it took to go through them.\n- An unlock, the RPCs `search_receivable` and `search_receivable_all` and the Qt wallet request a search instead of running it. An unlock used to queue its search among the actions of the wallets, which run one at a time, so no send or receive went through until the search was over. The Qt wallet started a thread for it that nobody waited for when the node stopped.\n- `search_receivable` still answers whether the wallet can be searched. Neither of the two RPCs waits for the search to end any more.\n- Requested searches and the periodic pass take turns, one batch each, so neither a long pass nor a client that keeps requesting searches holds up the other. A requested search takes the place of what the pass has left to do for the same wallet.\n\n### Periodic pass\n\n- `nano::background_pacer` holds the pass to a rate and to a share of wall time. A requested search runs at full speed and does not count against these limits.\n- The new config section `[node.wallets.receivable_scan]` has `enable`, `batch_size` (1000), `rate_limit` (10000 accounts and receivables per second) and `duty_limit` (10 percent of wall time). Setting a limit to 0 turns it off.\n- `--disable_search_pending` still turns the pass off for a run, and requested searches still run then.\n- The new stat type `receivable_scan` counts what the searches read and how many batches of the pass either limit held back.\n\n### Reload of the wallets\n\nEach pass used to begin with `wallets::reload`, which opens the wallets that another process has added to the store and closes the ones it has removed. The reload is a periodic task of its own now, so `--disable_search_pending` no longer turns it off along with the pass. It has a flag of its own, `--disable_wallet_reload`. The first reload comes one interval, five minutes, after the start, when the wallets have only just been loaded.\n\n### Tests\n\n- `receivable_batch` covers the walk through the ledger without a node: what is found and left out, batches of every size against a single read, and a ledger or accounts that change between two batches.\n- `receivable_scan_index` covers the order of the searches and the time between two passes, also without a node.\n- `receivable_scan` gathers the tests of the search that were spread over the suites `node`, `wallet` and `wallets`. New ones cover the turns, both limits, a stop during a batch and during a rest, and a search that holds up neither the unlock that requested it nor the actions of the wallets.\n\n### Not included\n\nA pass still queues another receive for a send whose receive from the last pass is waiting. A follow-up lets requests for the same receive share one, and has the `receive` RPC return the wallet's block when the wallet has received the send on its own in the meantime.\n",
+    "draft": false,
+    "pull_request": 5403,
+    "label": "pwojcikdev:receivable-scan-component",
+    "created_at": "2026-12-27T19:17:21Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-27T20:55:57Z",
+    "run_id": null
   },
   {
     "hash": "5d5fefb602d8bd56bc0cb6b0abf024e33ed0ca84",
@@ -39190,6 +39234,20 @@
     "run_id": "42006358591"
   },
   {
+    "hash": "9666b2d16445c7e65c8d34e4d979b85e48842fbc",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Describe every systest in a header comment and remove the disabled one (#5399)\n\n* Remove the disabled bandwidth limit systest\n\nset_bandwidth_params.sh.disabled checked that the node reloads its\nbandwidth limits from the config file on SIGHUP. That reload was removed\nin #4219, so the test could no longer pass, and neither RUNALL nor CI\nran it.\n\n* Fix loose block count check in node_initialize systest\n\nnode_initialize.sh looked for the text \"Block count: 1\", which a ledger\nwith 10 blocks prints as well. It now matches the whole line, allowing\nfor the carriage return that ends it on Windows.\n\n* Describe every systest in a comment at its top\n\nSix systests had no header comment, and six more said what they test but\nnot what the script does to test it. Each of them now says both. Only\ncomments change.",
+    "pull_request": "5399",
+    "created_at": "2026-12-27T20:16:11Z",
+    "landed_at": "2026-12-27T20:16:11Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-27T20:55:57Z",
+    "run_id": null
+  },
+  {
     "hash": "966a778293c9968712e9da7b4b68347d260d4c2b",
     "type": "commit",
     "author": "Exxenoz",
@@ -43343,6 +43401,20 @@
     "landed_at": "2026-10-09T14:54:57Z"
   },
   {
+    "hash": "a6d12495cf9a8032c2a796199d7bab8c0076c773",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Run every wallet operation in a transaction that holds its wallet (#5395)\n\n* Add wallet transactions that keep their wallet from being destroyed\n\nnano::wallet gets transaction types of its own, named like those of\nnano::secure. A read_transaction or write_transaction is a store\ntransaction together with the wallets it works on, and no wallet is\ndestroyed while a transaction holds it.\n\nThe lock behind that belongs to wallet_table, a wallet's table in the\nstore. Every transaction on the wallet shares it. Writes do too, since\nthe store has a single writer anyway. To destroy a wallet its table is\nclosed first, which refuses new transactions with wallet_not_found at\nonce, and then the ones still open are waited for.\n\nA table is pending at first, because the store has it only for the\ntransaction it was opened in. The commit opens it to everyone else.\nThat goes for a new table as well as for one that was there before.\nClosing it is final.\n\nBeginning a transaction takes the wallet's lock before it begins the\nstore transaction, so that what it reads is never older than the\nwallet. The table is checked again once that has begun: the wallet may\nhave been closed while a write waited for the store's writer, and a\nreload closes a wallet that another process has removed from the store\nwithout waiting for anyone.\n\nA transaction can hold several wallets: two for a write that moves\naccounts between them, or all the open ones among those given for a read\nthat has to see them at the same moment. The handle of a table is given\nonly to a transaction that holds the wallet. A thread can have several\ntransactions open, but not two writes, as the store has one writer, and\nnot two on the same wallet, as it cannot take the wallet's lock twice.\n\nThe types need no node and come with tests of their own, nothing else\nuses them yet. hooked_wallets_backend gains hooks for these tests and\nfor those of the wallets: after a read transaction has been begun,\nbefore a write transaction is begun, and after its commit.\n\n* Run every wallet operation in a transaction that holds its wallet\n\nKeeping a wallet from being destroyed under an operation took three\nthings that were kept in step by hand: the wallet write transaction,\nwallets::mutex and a closed flag on the wallet. Every operation took\nthem in the right order and checked the flag itself, and a read held the\none mutex of all wallets for as long as it lasted.\n\nOperations now begin a transaction on their wallet, which fails with\nwallet_not_found once the wallet is destroyed. The flag and its checks\nare gone, and wallets::mutex guards the list of wallets alone: nothing\nis locked or begun while it is held. Reading one wallet no longer holds\nup another, or the lookups over all of them.\n\ndestroy closes the wallet, waits for the transactions inside it and then\ndrops its table. Everyone else is told that the wallet is gone from the\nmoment it is closed: open and the queries for the wallets leave it out,\nand so do those for one whose creation is not committed yet. A wallet\nthat another process has removed from the store is reported as not\nfound, whether or not a reload has noticed that. There is no table to\ndrop then, which used to fail an assert.\n\nThe id is only free again once the table is gone. Until then create and\ncreate_from_json refuse it with a new error, wallet_already_exists, as\nthey would open the old table. They do the same for a wallet that is in\nthe store without being loaded, such as one that another process has\ncreated since the last reload.\n\ncreate and create_from_json list the wallet before the transaction that\ncreates it commits. A reload in between would otherwise open the new\ntable as a second wallet. reload closes a wallet it finds removed inside\nits own transaction, so that a write waiting for the store's writer is\nrefused afterwards.\n\nLookups and scans over all wallets still read them in one transaction,\nso that each sees an account that is being moved from one wallet to\nanother, and sees it once. A mutex of its own now keeps a refresh of the\nrepresentative keys from installing keys older than those of the refresh\nbefore it. The refresh lets go of the wallets before it installs the\nkeys, as the cache they go into stays locked while votes are signed.\n\nSuch a transaction holds the lock of every wallet, and ThreadSanitizer\nsupports no more than 64 locks held by one thread.\nrpc.wallet_create_fail, which fills the wallet store, therefore gives it\nroom for fewer wallets.\n\n* Accept only wallet transactions in `wallet_store`\n\nThe wallet store took any store transaction, so nothing kept a caller\nfrom using a wallet it did not hold. Its methods now take the\ntransactions of nano::wallet and reach the wallet's table through them,\nwhich asserts that the transaction holds this wallet. Using a wallet\nwithout holding it no longer compiles, and a transaction on another\nwallet is stopped.\n\nwallet_store therefore no longer has to be a friend of wallet_table. The\ntests that read or wrote stored entries through a transaction of the\nbackend begin one on the wallet instead.\n\n* Try passwords and derive keys outside of wallet write transactions\n\nEntering a password writes nothing to the store, the password a wallet\nis tried with is only kept in memory. It took the wallet write\ntransaction all the same, to keep the wallet open, and so held the\nstore's one writer for as long as the slow key derivation lasts. It now\nderives the key with no transaction open and tries it in a read\ntransaction, and other wallets can be written meanwhile.\n\nAttempts on one wallet still take turns. That is up to a mutex of the\nwallet now, which an attempt holds until it has reported its outcome to\nlock_observer. wallet::lock takes it too, so that a lock waits for an\nattempt under way instead of being undone by it. An observer can thus\nneither enter a password nor lock the wallet itself.\n\nChanging the password does write, but only the wallet's key sealed under\nthe new password. rekey now derives the key of the new password ahead of\nits write transaction, which works because the salt of a wallet never\nchanges, and wallet_store::rekey takes that key. A locked wallet is\nrefused before the derivation, and once more by the write in case it was\nlocked in between.\n\n* Scan the ledger for a new seed ahead of the wallet write\n\nchange_seed looked through the ledger for accounts of the new seed that\nare in use while it held the wallet write transaction, and that scan\ngoes on for as long as it keeps finding some. It needs only the new\nseed, so it now runs first, and the write replaces the seed and inserts\nthe accounts. A locked wallet is refused before the scan, and once more\nby the write in case it was locked in between.\n\ndeterministic_check reads the seed and then scans without holding the\nwallet. deterministic_restore still scans inside its write transaction.\n\n* Keep the list of wallets in a `nano::locked`\n\nwallets::mutex guarded the list of wallets. It was also what the two\nscan threads wait with, which is why stop () took it to set its flag.\nThe list is now a nano::locked, so nothing can use it without its lock.\nA nano::locked cannot be waited with, so the scan threads and stop ()\nget scan_mutex, a mutex of their own.",
+    "pull_request": "5395",
+    "created_at": "2026-12-27T17:37:58Z",
+    "landed_at": "2026-12-27T17:37:58Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-27T20:55:57Z",
+    "run_id": null
+  },
+  {
     "hash": "a6d7d1ce6669b9f966602e528c884bf3d29b89d4",
     "type": "commit",
     "author": "pwojcikdev",
@@ -46585,6 +46657,22 @@
     "docker_tag": "gr0v1ty/nano-node:b3d77bb7d5373cf8ff4a8aa2ea0becc2e00e8f4d",
     "build_started_at": "2024-11-03T16:34:03Z",
     "run_id": "11652964546"
+  },
+  {
+    "hash": "b3dbc4619acc41594dd4389cc912220c39ec618b",
+    "type": "pull_request",
+    "title": "Refuse a node_id_private.key that is not exactly 64 hex digits",
+    "author": "pwojcikdev",
+    "body": "The node now uses `node_id_private.key` only if it holds exactly 64 hex digits. Before, an assert checked the length of the first word in the file and did not name the file, and a release build ignored an error in decoding the digits and went on with a private key that is not in the file.\n\nThe loading also moved out of `node.cpp` into its own files, `nano/node/node_id.hpp` and `node_id.cpp`, and has three parts now. `read_node_id` and `write_node_id` work on the file and return a `nano::result` that says what went wrong. `load_or_create_node_id` decides what to do about that, and only this one logs. It no longer logs the data directory, since the node does that itself.\n\n### Key file\n\n- The digits can be in either letter case and have whitespace around them. Anything else stops the start, including more text after the key, which used to be ignored. The error names the file and says what to do: correct it, or delete the file to generate a new node ID. It does not repeat what the file holds, since most of that can be a private key.\n- The start fails the way it does for a taken peering port, with a critical log line and an exception. The daemon exits with status 1, and the Qt wallet shows the error in its dialog.\n- An empty file counts as a missing one and gets a new key. A save that was cut short, on a full disk for example, leaves such a file behind.\n- The file is restricted to its owner before a new key goes in, also when it was there already, empty and with wider permissions.\n\n### Temporary node ID\n\nThe node works just as well on an ID that changes, so trouble with reading or writing the file no longer stops it. It logs a warning that names the file and uses a key that lasts until the next restart. There are two such cases:\n\n- The file exists but cannot be opened. It was taken for a missing one, and a new key was written over it where its permissions allowed that. Now it is left alone, so the saved ID is back once the file can be read again.\n- A new key cannot be saved, which used to end the node with an assert.\n\n### Key pairs\n\nThe constructor of `nano::keypair` that took hex text is gone. It checked the result of the decoding with a `debug_assert`, so a release build ignored an error there, and it had no way to tell its caller. Text is parsed with `try_parse_raw_key` instead, which returns nothing for anything but 64 hex digits, as every place that takes a key from outside already did. What still used the constructor passes a `raw_key` now: the dev genesis key, the zero key in `ledger_constants`, `--debug_bootstrap_generate` and a few tests.\n\n### Tests\n\n- Reading the file: `node_id.read_formats`, `read_malformed`, `read_missing` and `read_unreadable`.\n- Writing it: `node_id.write_read`, `write_permissions` and `write_failure`.\n- What the node does about it: `node_id.load_or_create_empty`, `load_or_create_malformed`, `load_or_create_unreadable` and `load_or_create_unsaved`. `load_or_create_persistence` is the former `node_config.node_id_private_key_persistence`.\n\n### Not included\n\nThe `nano_node` commands print the new error too, but how they end when the node cannot be built is unchanged: most of them with an uncaught exception, and seven with a message that blames a running node.\n",
+    "draft": false,
+    "pull_request": 5400,
+    "label": "pwojcikdev:node-id-key-file",
+    "created_at": "2026-12-27T15:27:15Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-27T20:55:57Z",
+    "run_id": null
   },
   {
     "hash": "b3eaaa6b6b7be03adbabf50e26a7d61d55d4a1ef",
@@ -56959,6 +57047,22 @@
     "build_started_at": "2024-02-14T12:44:27Z",
     "run_id": "7901382013",
     "landed_at": "2024-02-14T12:32:23Z"
+  },
+  {
+    "hash": "dd5c0c3ee1d9082d0abe8d307259e6a64849b8bd",
+    "type": "pull_request",
+    "title": "Stop the node cleanly on Ctrl+Break on Windows and interrupt systests with it",
+    "author": "pwojcikdev",
+    "body": "On Windows, `daemon_interrupt.sh`, `ledger_extended_index_daemon.sh` and `runtime_files.sh` never stopped their nodes. Each one waited out the 300 s systest timeout, which added 15 minutes to every Windows job, and `continue-on-error` kept the job green.\n\n## Why the interrupt was lost\n\nGit Bash starts native programs with Ctrl+C ignored when it has no terminal, as on a GitHub runner, and the node inherits that. The Ctrl+C that `kill -f` delivers since #5279 is accepted and then dropped before any handler runs.\n\n## Ctrl+Break\n\nWindows never ignores Ctrl+Break, but its default action ends the process at once. The daemon now calls `nano::raise_sigint_on_ctrl_break ()`, which installs a console handler that raises `SIGINT` for the first Ctrl+Break, so the node takes its normal shutdown. A second one still ends the process at once, as a way out of a shutdown that hangs.\n\nThe handler reacts to Ctrl+Break alone. The C runtime reports every console event other than Ctrl+C as `SIGBREAK`, including the one a service receives whenever a user logs off, so handling `SIGBREAK` would stop a node that runs as a service.\n\nThe daemon also registers its signal handlers before it writes the runtime info file now. The file tells others that the node is ready, and the systests interrupt the node as soon as they see it.\n\n## Systests\n\n- `interrupt_process ()` in `systest/lib/common.sh` sends Ctrl+Break on Windows, through the helper that Git for Windows ships for `kill -f`. It goes to the node alone and not through Git Bash's stand-in process, so the test sees the node's own exit status.\n- `wait_for_exit ()` returns the exit status of the process, and the systests that check how a node ended use it. A node still running after 30 s is killed together with its child processes, and the test fails with the end of the node's log.\n- The Windows System Tests step no longer has `continue-on-error`, so a failing systest fails the job.\n",
+    "draft": false,
+    "pull_request": 5401,
+    "label": "pwojcikdev:windows-ctrl-break",
+    "created_at": "2026-12-27T18:21:53Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-27T20:55:57Z",
+    "run_id": null
   },
   {
     "hash": "dd668ad1880e5b1d90b16f0db429384ec77e4771",
