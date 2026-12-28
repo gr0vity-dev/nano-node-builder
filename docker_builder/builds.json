@@ -5704,6 +5704,22 @@
     "landed_at": "2024-08-23T08:05:18Z"
   },
   {
+    "hash": "16f030d408cb932329dab520e2831a457da30747",
+    "type": "pull_request",
+    "title": "Penalize peers that deliver badly signed votes or blocks",
+    "author": "pwojcikdev",
+    "body": "A node forwards only votes and blocks whose signature it has checked, so a peer that delivers one that does not verify is faulty or misbehaving. Such a peer now loses its connection, and its address is refused for a while when it happens again. The new `nano::peer_penalties` does this and replaces `peer_exclusion`.\n\n### Penalties\n\n- A report closes the connection and strikes the peer's address. The first strike is a warning. Every further one within 24 hours bans the address, for 10 minutes at first and twice as long each time, up to an hour. An address is forgotten 24 hours after its last strike or the end of its ban.\n- A connection is penalized once. What it still has queued is processed as before, and further bad signatures in it only count.\n- The same bytes sent again within a minute do not count again: the duplicate filter drops them before the signature is looked at, as it does any other repeat.\n- A banned address gets no new connection in either direction. Connections it already has stay open until they are reported themselves.\n- Strikes and bans are kept in memory only, for up to 65,536 addresses.\n- `[node.peer_penalties] enable` turns the closing and the bans off. Offenses are still counted under `peer_penalties_offense`, and what became of each report under `peer_penalties`.\n\n### What is reported\n\n- A vote whose signature does not verify, by the vote processor.\n- A block the ledger refuses for its signature, by the block processor. `block_context` now carries the channel a block was submitted with. Blocks from bootstrap and blocks retried from the unchecked map are not attributed to a peer.\n- A state block with a link that keeps its predecessor's balance, or whose predecessor is unknown, is not held against the peer: a block of an epoch this node does not know looks the same. Such blocks are counted under `could_be_epoch`.\n\nTwo kinds of badly signed blocks are not penalized yet, because the ledger answers before it looks at the signature: a copy of a block it already holds is reported as old, and a legacy block placed after a state block as being in the wrong position. That takes a change to the ledger, which is made separately.\n\n### Removed\n\n`peer_exclusion` had one source, telemetry naming another genesis. The handshake refuses such a peer before it gets a channel, so that telemetry is now dropped and counted without a penalty. `network::exclude`, `network::erase` and `tcp_channels::erase` had no other use and go with it. A refused connection is now reported as `peer_banned`, and the `excluded` stat became `banned`.\n\nNew tests cover the strikes, the bans and their expiry, one penalty per connection, the config switch, reports from both processors, the epoch exception and refused connections in both directions.\n",
+    "draft": false,
+    "pull_request": 5404,
+    "label": "pwojcikdev:peer-penalties",
+    "created_at": "2026-12-28T01:18:28Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-28T07:13:01Z",
+    "run_id": null
+  },
+  {
     "hash": "16f60f86afa84116bae775ec2ca6cf633f055134",
     "type": "commit",
     "author": "pwojcikdev",
@@ -14224,6 +14240,22 @@
     "run_id": "8627843624"
   },
   {
+    "hash": "376a6e264120c111c34ca0f4c128e2912839d560",
+    "type": "pull_request",
+    "title": "Stop the node cleanly on Ctrl+Break on Windows and interrupt systests with it",
+    "author": "pwojcikdev",
+    "body": "On Windows, `daemon_interrupt.sh`, `ledger_extended_index_daemon.sh` and `runtime_files.sh` never stopped their nodes. Each one waited out the 300 s systest timeout, which added 15 minutes to every Windows job, and `continue-on-error` kept the job green.\n\n## Why the interrupt was lost\n\nGit Bash starts native programs with Ctrl+C ignored when it has no terminal, as on a GitHub runner, and the node inherits that. The Ctrl+C that `kill -f` delivers since #5279 is accepted and then dropped before any handler runs.\n\n## Ctrl+Break\n\nWindows never ignores Ctrl+Break, but its default action ends the process at once. The daemon now calls `nano::platform_setup ()` when it starts, which each platform can define for itself under `nano/lib/plat`. On Windows it installs a console handler that raises `SIGINT` for the first Ctrl+Break, so the node takes its normal shutdown. A second one still ends the process at once, as a way out of a shutdown that hangs. On the other platforms the function is empty.\n\nThe handler reacts to Ctrl+Break alone. The C runtime reports every console event other than Ctrl+C as `SIGBREAK`, including the one a service receives whenever a user logs off, so handling `SIGBREAK` would stop a node that runs as a service.\n\nThe daemon also registers its signal handlers before it writes the runtime info file now. The file tells others that the node is ready, and the systests interrupt the node as soon as they see it.\n\n## Systests\n\n- `interrupt_process ()` in `systest/lib/common.sh` sends Ctrl+Break on Windows, through the helper that Git for Windows ships for `kill -f`. It goes to the node alone and not through Git Bash's stand-in process, so the test sees the node's own exit status.\n- `wait_for_exit ()` returns the exit status of the process, and the systests that check how a node ended use it. A node still running after 30 s is killed together with its child processes, and the test fails with the end of the node's log.\n- The Windows System Tests step no longer has `continue-on-error`, so a failing systest fails the job.\n\n## CMake\n\n- The platform dependent sources of `nano_lib` are listed in a `CMakeLists.txt` of their own in `nano/lib/plat`, which adds them to the target. The lists for the four platforms are the same as before, apart from the new `platform_setup.cpp`.\n- An unknown platform now stops the configuration with a message. The checks ended in a call to `error`, which is not a CMake command.\n",
+    "draft": false,
+    "pull_request": 5401,
+    "label": "pwojcikdev:windows-ctrl-break",
+    "created_at": "2026-12-27T18:21:53Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-28T07:13:01Z",
+    "run_id": null
+  },
+  {
     "hash": "37824fbac96e069d04b3958f575e24a284aba810",
     "type": "pull_request",
     "title": "Shard the message processor so a channel's messages stay in order",
@@ -22157,6 +22189,22 @@
     "build_started_at": "2024-10-17T09:18:10Z",
     "run_id": "11382407477",
     "landed_at": "2024-10-17T09:02:46Z"
+  },
+  {
+    "hash": "55eedf6ecf7621e087dae0a9441e8c53b2c753da",
+    "type": "pull_request",
+    "title": "Refuse a store transaction that was begun on another store",
+    "author": "pwojcikdev",
+    "body": "A store transaction is only good for the store it was begun on. Used with another store, it reads and writes the wrong data without an error, because the table handles of a store come down to small numbers that the other store has as well. LMDB checked for this in debug builds only, and RocksDB did not check at all. Nothing in the node is known to mix up stores; the check makes sure that such a mistake is noticed at once.\n\n### Check\n\n- A transaction names the store it was begun on by its address, `issuer ()`: the LMDB environment or the RocksDB database. This replaces `store_id ()`, a number that every LMDB environment drew for itself and passed on to its transactions.\n- `lmdb::env::tx ()` and `backend_rocksdb::tx ()` turn a transaction into the engine's own handle, and `release_assert` that it was begun on the same store. The one for RocksDB is new and private to the backend. It replaces the free function `rocksdb::tx ()`, which took any transaction.\n- RocksDB only estimates the counts of `pruned` and `final_votes`, and reads the estimate without the transaction. `count ()` checks the transaction itself there.\n- The wallet store uses the same LMDB environment class, so its transactions are checked as well.\n- In a release build the check adds no more than 3 ns to an access, where a read takes about 240 ns on LMDB and 580 ns on RocksDB.\n\n### Moved code\n\nThe functions that convert between `db_val` and the value types of LMDB and RocksDB move from each engine's `utility.hpp` to its `db_val.hpp`, which held only an alias that nothing used. Both `utility.hpp` files are gone.\n\n### Tests\n\n- `backend_DeathTest.transaction_of_another_store` uses the transaction of a second store for every kind of access.\n- `backend_DeathTest.transaction_of_another_engine` uses an LMDB transaction on a RocksDB store and the other way around, each for a read and a write.\n",
+    "draft": false,
+    "pull_request": 5405,
+    "label": "pwojcikdev:transaction-store-check",
+    "created_at": "2026-12-28T01:36:34Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-28T07:13:01Z",
+    "run_id": null
   },
   {
     "hash": "560f3b47ebf262f9a17be4b3e060bff2b2a59a5c",
@@ -40387,6 +40435,22 @@
     "docker_tag": "gr0v1ty/nano-node:9a92ec25ee8da8f3036ce9dc23b5be1fdf2c0ab3",
     "build_started_at": "2024-12-05T14:20:01Z",
     "run_id": "12181138808"
+  },
+  {
+    "hash": "9aaee17e1048a5c9f1f2c3672adec2cfb4003d19",
+    "type": "pull_request",
+    "title": "Separate opening a wallet from creating one",
+    "author": "pwojcikdev",
+    "body": "Follow-up to #5395. The `wallet_store` constructor opened wallets and also made new ones, and took a table without a version entry for a new wallet. Its callers know which of the two they want, so opening and creating are now separate operations, from the LMDB backend up to `wallets`.\n\nThis also changes what becomes of a wallet that cannot be opened. It used to be dropped from the store, and one that had lost its version entry got a new wallet key and seed over its own. Now it stays in the store as it is.\n\n### Opening\n\n- `wallets_backend::wallet_open` opens a table and never makes one. It fails with `wallet_not_found` when the store has no such table.\n- `wallet_store` has one constructor left. It takes a table and a `transaction const &`, so it can only read. It refuses a table that lacks one of the five entries no wallet does without: version, salt, wallet key, check value and representative. The seed and its index are not among them, as old exports can lack both.\n- Startup and `reload` log a wallet that is refused and go on with the others. Its id stays taken, so `create` answers `wallet_already_exists`.\n\n### Creating\n\n- `wallets_backend::wallet_create` makes a table and fails with `wallet_already_exists` when the store holds one under the id. LMDB opens a table that is there when it is told to make it, so the index is asked first.\n- The entries of a new wallet are put together before the store is touched, by `wallet_store::generate`, or by `wallet_store::parse_json` for an export. `wallet_table::create` writes them as it makes the table. An export that cannot be read is refused before there is a table, so the constructor has nothing to clean up any more.\n\n### Importing\n\n`wallet::import` stores the export as a wallet of its own for as long as its entries are taken over. An import that ended early left that wallet in the store, and the next `reload` opened it under a random id. A scope guard now drops it whichever way the import ends.\n\n### Tests\n\n- Opening: `wallets.load_without_version`, `wallets.reload_open_fails`, `wallet_store.open_incomplete`, `wallet_table.open_missing` and `wallets_backend.wallet_open_missing`.\n- Creating: `wallet_store.generate`, `wallet_table.create_with_entries`, `wallet_table.create_stored` and `wallets_backend.wallet_create_stored`. `wallet_store.unreadable_json` now calls `parse_json`.\n- Importing: `wallet.import_fails_partway` makes an import fail at each of its reads in turn and compares the tables in the store.\n\n### Not included\n\n- A wallet that is refused is logged again by every `reload`, and takes up one of the tables that `max_databases` allows. The node offers no way to repair or remove it.\n- If memory runs out right after a new wallet's table is made, the table can stay in the store.\n",
+    "draft": false,
+    "pull_request": 5406,
+    "label": "pwojcikdev:wallet-open-create-split",
+    "created_at": "2026-12-28T01:40:39Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-28T07:13:01Z",
+    "run_id": null
   },
   {
     "hash": "9ab7ff03c0aa4ac3cef58e55963d8ed0d18cd691",
