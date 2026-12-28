@@ -49182,6 +49182,20 @@
     "run_id": "8378598513"
   },
   {
+    "hash": "bd34d0eb916f40d5323c08bd695c2010cccd12db",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Separate opening a wallet from creating one (#5406)\n\n* Drop the export's wallet however an import ends\n\nAn import stores the export as a wallet of its own for as long as its\nentries are taken over. That wallet was dropped as the last step, so an\nimport that ended before it left the wallet in the store, and the next\nreload opened it under a random id. A scope guard drops it now, whichever\nway the import ends.\n\n* Separate opening a wallet from creating one\n\nThe wallet_store constructor opened wallets and made new ones, and took a\ntable without a version entry for a new wallet. A wallet that could not be\nopened was dropped from the store, and one that had lost its version entry\ngot a new wallet key and seed over its own.\n\nThe wallets backend and wallet_table now have an open, which writes\nnothing, and a create, which refuses an id the store holds already. The\none wallet_store constructor left takes a table that it only reads, and\nrefuses it when an entry no wallet does without is missing. Startup and\nreload log such a wallet and leave it in the store as it is.\n\nThe entries of a new wallet come from wallet_store::generate, or from\nwallet_store::parse_json for an export, and are written as its table is\nmade. An export that cannot be read is refused before there is a table.",
+    "pull_request": "5406",
+    "created_at": "2026-12-28T18:31:01Z",
+    "landed_at": "2026-12-28T18:31:01Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-28T18:43:24Z",
+    "run_id": null
+  },
+  {
     "hash": "bd36f3fbb2e51f0acaeffbefd0b8757ad051c082",
     "type": "commit",
     "author": "pwojcikdev",
