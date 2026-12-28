@@ -22671,6 +22671,20 @@
     "run_id": "28408884046"
   },
   {
+    "hash": "57e9dcebe27908b78167cf0ecb2d275388fa28c6",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Guard the IPC server's sockets against a stop during an accept (#5407)\n\n* Guard the IPC server's sockets against a stop during an accept\n\n`ipc_server::stop` closed the acceptor and the session sockets from its\ncaller's thread while the transport's io thread could be starting the\nnext accept or a session's first read on them. Asio sockets cannot be\nused from two threads at once, and CI saw it as a segfault in `start_op`\nfrom `rpc.creation`, which connects to the server while tearing it down.\n\nThe accept handler and `stop` now share a mutex and a `stopped` flag, as\nin `rpc_server`. A session is tracked once its connection is accepted,\nand `stop` closes it on the session's strand, where its reads and writes\nrun. A connection accepted just before the stop but handled after it is\ndropped. Before, it was opened and read from, and `stop` waited until\nthat client hung up. An accept cancelled by the stop is no longer logged\nas an error.\n\nAgainst the former server, `ipc.stop_while_accepting` failed in 6 of 6\nruns under ThreadSanitizer, and `ipc.stop_drops_unhandled_connection` in\n6 of 6.\n\n* Hold IPC sockets weakly in their IO timeout handler\n\nA timer that has already expired cannot be cancelled anymore, so the\nhandler of an IPC socket's IO timeout can run after the connection has\nended. It used the socket through a raw pointer, which cannot tell\nwhether the socket still exists.\n\nThe handler now holds a weak pointer, which it gets from the new\n`socket_base::weak_socket`, and does nothing once the socket is gone.\nThat lets `session::close` post to the strand itself, as the client's\n`close` does, so the timeout closes the socket on the strand as well and\n`close_async` is no longer needed.\n\nThe client's `close` now ignores errors, like the server's. It threw\nwhen the timeout found the connection already reset.\n\nOn the former code `ipc.io_timeout_ended_session` and\n`ipc.io_timeout_client_reset` failed on every run.",
+    "pull_request": "5407",
+    "created_at": "2026-12-28T19:37:37Z",
+    "landed_at": "2026-12-28T19:37:37Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-28T19:46:49Z",
+    "run_id": null
+  },
+  {
     "hash": "57fd68624b357af160e0970a0a2d6ce41c106824",
     "type": "commit",
     "author": "pwojcikdev",
@@ -53456,6 +53470,22 @@
     "docker_tag": "gr0v1ty/nano-node:cecbc313686bafc33517cc83811c9536863ad45c",
     "build_started_at": "2025-04-17T17:12:24Z",
     "run_id": "14521082685"
+  },
+  {
+    "hash": "cee6dcf7f83708b414c0a7600deb576956f396b0",
+    "type": "pull_request",
+    "title": "Use a node_id_private.key only if it holds exactly 64 hex digits",
+    "author": "pwojcikdev",
+    "body": "The node now uses `node_id_private.key` only if it holds exactly 64 hex digits. Before, an assert checked the length of the first word in the file and did not name the file, and a release build ignored an error in decoding the digits and went on with a private key that is not in the file.\n\nNo trouble with this file stops the node any more. It works just as well on an ID that changes, so it logs a warning that names the file, leaves the file alone and uses a key that lasts until the next restart.\n\nThe loading also moved out of `node.cpp` into its own files, `nano/node/node_id.hpp` and `node_id.cpp`, and has three parts now. `read_node_id` and `write_node_id` work on the file and return a `nano::result` that says what went wrong. `load_or_create_node_id` decides what to do about that, and only this one logs. It no longer logs the data directory, since the node does that itself.\n\n### Key file\n\n- The digits can be in either letter case and have whitespace around them. Anything else is not a key, including more text after the key, which used to be ignored.\n- An empty file counts as a missing one and gets a new key.\n- The file is restricted to its owner before a new key goes in, also when it was there already, empty and with wider permissions.\n\n### Temporary node ID\n\nThere are three cases in which the node runs on a temporary ID:\n\n- The file holds something else than a key, such as a key with a digit missing, or part of a key that a write left behind when it stopped part way. The warning says what to do: correct the file, or delete it to generate a new node ID. It does not repeat what the file holds, since most of that can be a private key. The key in the file is used once the file is corrected.\n- The file exists but cannot be opened. It was taken for a missing one, and a new key was written over it where its permissions allowed that. Now it is left alone, so the saved ID is back once the file can be read again.\n- A new key cannot be saved, which used to end the node with an assert.\n\n### Key pairs\n\nThe constructor of `nano::keypair` that took hex text is gone. It checked the result of the decoding with a `debug_assert`, so a release build ignored an error there, and it had no way to tell its caller. Text is parsed with `try_parse_raw_key` instead, which returns nothing for anything but 64 hex digits, as every place that takes a key from outside already did. What still used the constructor passes a `raw_key` now: the dev genesis key, the zero key in `ledger_constants`, `--debug_bootstrap_generate` and a few tests.\n\n### Tests\n\n- Reading the file: `node_id.read_formats`, `read_malformed`, `read_missing` and `read_unreadable`.\n- Writing it: `node_id.write_read`, `write_permissions` and `write_failure`.\n- What the node does about it: `node_id.load_or_create_empty`, `load_or_create_malformed`, `load_or_create_unreadable` and `load_or_create_unsaved`. `load_or_create_persistence` is the former `node_config.node_id_private_key_persistence`.\n",
+    "draft": false,
+    "pull_request": 5400,
+    "label": "pwojcikdev:node-id-key-file",
+    "created_at": "2026-12-27T15:27:15Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-28T19:46:49Z",
+    "run_id": null
   },
   {
     "hash": "cef16550b4172a9b08f8f6e14ca44d337137c23a",
