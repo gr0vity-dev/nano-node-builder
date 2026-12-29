@@ -50456,6 +50456,20 @@
     "run_id": "38066981990"
   },
   {
+    "hash": "c2b04f2161bee835c1b8ab842e0a34cf903a6b2b",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Use a node_id_private.key only if it holds exactly 64 hex digits (#5400)\n\n* Move the node ID loading into files of its own\n\nload_or_create_node_id needs nothing but the data directory, so it\nleaves node.cpp and node.hpp for node_id.cpp and node_id.hpp, and its\ntest leaves node_config.cpp for a suite of its own. The code is the\nsame.\n\n* Read and write the node ID file in functions of their own\n\nread_node_id and write_node_id work on the key file and report a failure\nto open or write it as a nano::result, without logging it.\nload_or_create_node_id decides what to do about that and logs it. The\nnode behaves as before, so a key of the wrong length still ends it with\nan assert. The file handling now has tests of its own.\n\n* Drop the data directory line from the node ID loading\n\nThe node logs its data path when it starts, and the daemon logs it\nbefore it builds the node.\n\n* Use a node_id_private.key only if it holds exactly 64 hex digits\n\nThe loader checked only that the first word of the file was 64\ncharacters long, with an assert that did not name the file. The file now\nhas to hold exactly 64 hex digits, in either letter case, with nothing\nbut whitespace around them. Text after the key, which used to be\nignored, counts against it as well.\n\nA file that holds anything else is left alone, since only the operator\ncan correct it. The node logs a warning that names the file and says\nwhat to do about it, and uses a key it generated for this run only: it\nworks just as well on an ID that changes. The key in the file is used\nonce the file is corrected.\n\nAn empty file counts as a missing one and gets a new key, since a save\nthat was cut short can leave one behind. The file is restricted to its\nowner before the key goes in, as the wallet backup is.\n\n* Run on a temporary node ID when its key file cannot be read or written\n\nA node_id_private.key that could not be opened was taken for a missing\none, so a new key was written over it where the file allowed that. A new\nkey that could not be saved ended the node with an assert that did not\nname the file.\n\nIn both cases the node now does what it does for a file that holds no\nkey: it logs a warning that names the file and uses a key it generated\nfor this run only. A file that cannot be opened is left alone, so the\nsaved ID is back once the file can be read again.\n\n* Remove the key pair constructor that takes hex text\n\nIt checked the result of the decoding with a debug_assert, so a release\nbuild went on with a private key the text does not spell, and it had no\nway to tell its caller. Text is parsed with try_parse_raw_key instead,\nwhich returns nothing for anything but 64 hex digits, as every place\nthat takes a key from outside already does.\n\nThe dev genesis key, the zero key of the ledger constants and\n--debug_bootstrap_generate pass a raw_key now.",
+    "pull_request": "5400",
+    "created_at": "2026-12-29T01:39:53Z",
+    "landed_at": "2026-12-29T01:39:53Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-29T08:25:38Z",
+    "run_id": null
+  },
+  {
     "hash": "c2b7706e3e0356ad6c4212618e6248262d243680",
     "type": "commit",
     "author": "dsiganos",
