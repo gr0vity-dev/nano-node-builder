@@ -1795,6 +1795,20 @@
     "run_id": "10030231093"
   },
   {
+    "hash": "0833f244066d72f2716133d58c94d2e06c565f8d",
+    "type": "commit",
+    "author": "pwojcikdev",
+    "title": "Refuse text with a sign in the number decoders (#5398)\n\n* Refuse text with a sign in decode_hex\n\nBoost's stream extractor takes a minus sign in front of a hex number and\nnegates it, so the 256-bit decoder read -5 as 2^256 - 5, and the 128 and\n512-bit ones did the same at their width. For a sign with no digit\nbehind it the extractor throws std::out_of_range, which the decoders do\nnot catch. An RPC request with - as its wallet id was answered with\n\"Internal server error in RPC\", one with -5 with \"Wallet not found\", and\nthe command line and the Qt wallet ended on a hash or an id of -.\n\nThe three decoders now return an error for text that holds a plus or a\nminus sign anywhere, and both requests are answered with \"Bad wallet\nnumber\". What they accept otherwise is unchanged: fewer digits than the\nfull width, a 0x prefix and spaces in front.\n\nThe fuzz target of these parsers let std::out_of_range pass. It has none\nto expect now, so an exception counts as a finding.\n\n* Refuse signs and text without digits in from_string_hex\n\nThe 64-bit hex decoder reads through the standard stream extractor,\nwhich takes a sign as well: -5 came out as 2^64 - 5, +5 as 5, and a lone\n- or + as zero, none of them with an error. From whitespace alone it\nreads no number, and the decoder returned an uninitialized one, without\nan error either. It decodes the work and the difficulty of RPC requests,\nthe work of a block in JSON, --difficulty on the command line and what a\nwork peer answers, so work_validate with - as the work checked the work\nvalue zero, and with a space another value each time.\n\nIt now returns an error for text that holds a sign anywhere, as\ndecode_hex does, and whenever the extractor reads no number. That is the\ncase for blank text, and for a 0x prefix with nothing behind it, which\nused to read as zero. Both requests are answered with \"Bad work\".\nWhitespace in front of a number is still skipped.\n\nThe tests run the decoder over the tables of valid and signed text that\ndecode_hex has, and over text without digits.\n\n* Refuse a sign behind whitespace in the decimal decoders\n\nThe decimal decoders looked for a minus sign only as the first\ncharacter, while the stream extractor skips whitespace. With a space in\nfront, uint256_union::decode_dec read -5 as 2^256 - 5. The 128-bit\ndecoder reads into a checked integer, which refuses to be negated, but\nwhere the compiler has no 128-bit type, as on MSVC, zero is exempt from\nthat, so a space and a minus sign read as zero there.\n\nBoth decoders now return an error for text that holds a sign anywhere,\nas decode_hex does.\n\n* Report invalid NANO_TEST_GENESIS_BLOCK and NANO_TEST_GENESIS_PUB\n\nThe variables replace the genesis block and account of the test network,\nand their text is read at every start, on any network. Text that is not\na block, and a block without an account, ended the start with an\nexception, and an account that does not decode with a failed assertion.\nNeither says where the text came from, and that early an exception may\nnot be reported at all.\n\nA start now ends with an error that names the variable and shows its\ntext, and with exit status 1. The account has to be exactly 64 hex\ndigits, so a key that lacks a digit is no longer taken for another one.\nThe block is read through try_parse_genesis_block, which gives null for\nanything but a block with an account.",
+    "pull_request": "5398",
+    "created_at": "2026-12-29T17:06:13Z",
+    "landed_at": "2026-12-29T17:06:13Z",
+    "built_at": null,
+    "build_status": null,
+    "docker_tag": null,
+    "build_started_at": "2026-12-29T22:24:54Z",
+    "run_id": null
+  },
+  {
     "hash": "083f243705b6bdf8215f2bba6622edb6e2e19aef",
     "type": "commit",
     "created_at": "2023-11-10T11:24:42Z",
@@ -2359,6 +2373,22 @@
     "docker_tag": "gr0v1ty/nano-node:0a125d452c4cca8fb07734644e41a94b49cc03ad",
     "build_started_at": "2025-09-06T17:33:56Z",
     "run_id": "17517513574"
+  },
+  {
+    "hash": "0a1e3d58cc6503a74c856cad0ee01992571a97d3",
+    "type": "pull_request",
+    "title": "Fix client handshake race in ipc.stop_while_accepting test",
+    "author": "pwojcikdev",
+    "body": "`ipc.stop_while_accepting` let its clients connect while the server was closing its listening socket, and then required every connected client to see its connection end. It [failed once on develop](https://github.com/nanocurrency/nano-node/actions/runs/52370380171/job/161984733898) with a client left connected after the server had stopped.\n\nThis fits a race in the Linux kernel. When the last packet of a handshake arrives while the listening socket is being closed, Linux can drop the connection without a reset, and the client stays connected to nothing. Kernel developers describe it in [this patch thread](https://ratatoskr.run/lkml/2026/08/17398918/t). The failing log does not show which client was left, so this is the likely cause rather than a proven one.\n\n- A request now holds the server's io thread while the clients connect. The server then accepts them right after one another and is stopped in the middle of that.\n- After the stop each client sends a byte, which brings the reset on a connection that Linux dropped silently. A connection that the server left open still fails the test.\n- The wait for the server to reach the chosen client starts when the io thread is let go, and it scales with the test deadline factor.\n",
+    "draft": false,
+    "pull_request": 5408,
+    "label": "pwojcikdev:ipc-stop-test",
+    "created_at": "2026-12-29T19:41:44Z",
+    "built_at": null,
+    "build_status": "building",
+    "docker_tag": null,
+    "build_started_at": "2026-12-29T22:24:54Z",
+    "run_id": null
   },
   {
     "hash": "0a301193a48a7d3d6013d4b3bf1473309d8e1a07",
